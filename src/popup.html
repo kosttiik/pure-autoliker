@@ -1,140 +1,97 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
   <link rel="stylesheet" href="popup.css">
 </head>
 <body>
-  <div class="fx" aria-hidden="true"><i class="orb o1"></i><i class="orb o2"></i><i class="orb o3"></i></div>
-
-  <div class="app">
-    <header class="hdr">
-      <div class="aurora" aria-hidden="true"></div>
-      <div class="sparks" aria-hidden="true"><i>♥</i><i>♥</i><i>♥</i><i>♥</i><i>♥</i><i>♥</i></div>
-
-      <div class="logo" aria-hidden="true">
-        <svg viewBox="0 0 32 32" width="22" height="22">
-          <path d="M16 28C5.5 20.7 2 16.2 2 10.8 2 6.9 4.9 4 8.6 4c2.6 0 5 1.5 6.1 3.8C15.9 5.5 18.3 4 20.9 4 24.6 4 27.5 6.9 27.5 10.8 27.5 16.2 24 20.7 16 28Z" fill="#fff"/>
-        </svg>
+  <main class="app">
+    <header class="topbar">
+      <div class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="20" height="20"><path d="M12 21S3.5 16 3.5 9.5A4.5 4.5 0 0 1 12 7a4.5 4.5 0 0 1 8.5 2.5C20.5 16 12 21 12 21Z" fill="currentColor"/></svg>
       </div>
-      <div class="title">
-        <h1>Pure Auto-Liker</h1>
-        <p data-i18n="subtitle">smart auto-likes</p>
-      </div>
-      <div class="statuspill">
-        <span class="dot" id="dot"></span>
-        <span id="statusText">—</span>
-      </div>
-      <div class="runbar" aria-hidden="true"></div>
+      <div class="brand-copy"><h1>Pure Auto-Liker</h1><p data-i18n="subtitle">smart auto-likes</p></div>
+      <div class="status" aria-live="polite"><span class="dot" id="dot"></span><span id="statusText">—</span></div>
     </header>
 
-    <main>
-      <section class="counters reveal" style="--d:1">
-        <div class="cnt"><b id="cSession">0</b><span data-i18n="cnt_session">session</span></div>
-        <div class="cnt"><b id="cToday">0</b><span data-i18n="cnt_today">today</span></div>
-        <div class="cnt"><b id="cTotal">0</b><span data-i18n="cnt_total">total</span></div>
-      </section>
+    <section class="summary" aria-label="Counters">
+      <div class="counter"><strong id="cSession">0</strong><span data-i18n="cnt_session">session</span></div>
+      <div class="counter"><strong id="cToday">0</strong><span data-i18n="cnt_today">today</span></div>
+      <div class="counter"><strong id="cTotal">0</strong><span data-i18n="cnt_total">total</span></div>
+    </section>
 
-      <div class="chips reveal" style="--d:1">
-        <span class="chip" id="modeChip" hidden>📍 <b id="cMode"></b></span>
-        <span class="chip" id="rateChip" hidden>⚡ <b id="cRate"></b><span data-i18n="rate_suffix">/hour</span></span>
+    <div class="meta" aria-live="polite">
+      <span class="tag" id="modeChip" hidden><span class="tag-dot"></span><b id="cMode"></b></span>
+      <span class="tag" id="rateChip" hidden><span class="tag-dot accent"></span><b id="cRate"></b><span data-i18n="rate_suffix">/hour</span></span>
+    </div>
+    <div class="event" id="lastEvent" hidden aria-live="polite"></div>
+    <div class="banner error" id="err" hidden></div>
+    <div class="banner note" id="filterNote" hidden></div>
+
+    <section class="actions" aria-label="Controls">
+      <button id="startBtn" class="button primary" type="button"><span class="button-icon">▶</span><span data-i18n="btn_start">Start</span></button>
+      <button id="stopBtn" class="button secondary" type="button"><span class="button-icon">■</span><span data-i18n="btn_stop">Stop</span></button>
+      <button id="resumeBtn" class="button resume" type="button" hidden><span class="button-icon">↻</span><span data-i18n="btn_resume">Continue</span></button>
+    </section>
+
+    <section class="panel">
+      <div class="panel-title"><span class="eyebrow" data-i18n="sec_location">Location</span><span class="rule"></span></div>
+      <label class="field"><span data-i18n="location_field">Feed location</span>
+        <select id="distance">
+          <option value="keep" data-i18n="loc_keep">Keep — as set on the site</option>
+          <optgroup label="Distance" data-i18n-label="grp_distance">
+            <option value="dist_near" data-i18n="opt_dist_near">Nearby · &lt;5 km</option>
+            <option value="dist_neighbors" data-i18n="opt_dist_neighbors">Neighbors · 10 km</option>
+            <option value="dist_notfar" data-i18n="opt_dist_notfar">Not far · 30 km</option>
+            <option value="dist_horizon" data-i18n="opt_dist_horizon">On the horizon · 50 km</option>
+            <option value="dist_far" data-i18n="opt_dist_far">Far, but close · 100 km</option>
+            <option value="dist_universe" data-i18n="opt_dist_universe">Anywhere · &gt;100 km</option>
+          </optgroup>
+          <optgroup label="Cities" data-i18n-label="grp_cities">
+            <option value="city_moscow" data-i18n-loc="city_moscow">Moscow</option>
+            <option value="city_spb" data-i18n-loc="city_spb">Saint Petersburg</option>
+            <option value="city_london" data-i18n-loc="city_london">London</option>
+            <option value="city_ny" data-i18n-loc="city_ny">New York</option>
+            <option value="city_paris" data-i18n-loc="city_paris">Paris</option>
+            <option value="city_la" data-i18n-loc="city_la">Los Angeles</option>
+            <option value="city_berlin" data-i18n-loc="city_berlin">Berlin</option>
+            <option value="city_dubai" data-i18n-loc="city_dubai">Dubai</option>
+            <option value="city_istanbul" data-i18n-loc="city_istanbul">Istanbul</option>
+            <option value="city_singapore" data-i18n-loc="city_singapore">Singapore</option>
+          </optgroup>
+          <option value="custom" data-i18n="loc_custom">Other city…</option>
+        </select>
+      </label>
+      <div class="custom-city" id="customCityRow" hidden>
+        <label class="field"><span data-i18n="city_label">City name</span><input id="customCity" type="text" data-i18n-ph="city_ph" placeholder="e.g., Tbilisi" autocomplete="off"></label>
+        <small data-i18n="city_hint">Found through Pure's location search</small>
       </div>
+      <label class="switch-row"><span data-i18n-html="autofilters_row">Auto-apply filter <small>otherwise use the site setting</small></span><span class="switch"><input id="autoFilters" type="checkbox" checked><i></i></span></label>
+    </section>
 
-      <div class="banner err" id="err" hidden></div>
-      <div class="banner note" id="filterNote" hidden></div>
-
-      <div class="controls reveal" style="--d:2">
-        <button id="startBtn" class="btn primary">
-          <span class="sheen" aria-hidden="true"></span>
-          <svg viewBox="0 0 24 24" width="15" height="15"><path d="M7 5v14l11-7z" fill="currentColor"/></svg>
-          <span class="btn-label" data-i18n="btn_start">Start</span>
-        </button>
-        <button id="stopBtn" class="btn ghost">
-          <svg viewBox="0 0 24 24" width="13" height="13"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></svg>
-          <span data-i18n="btn_stop">Stop</span>
-        </button>
+    <section class="panel">
+      <div class="panel-title"><span class="eyebrow" data-i18n="sec_speed">Pace</span><span class="rule"></span></div>
+      <div class="presets" id="presets">
+        <button type="button" class="preset" data-preset="calm"><b data-i18n="preset_calm">Calm</b><small data-i18n="preset_calm_s">1.5–3 s</small></button>
+        <button type="button" class="preset" data-preset="normal"><b data-i18n="preset_normal">Normal</b><small data-i18n="preset_normal_s">0.8–1.2 s</small></button>
+        <button type="button" class="preset" data-preset="turbo"><b data-i18n="preset_turbo">Turbo</b><small data-i18n="preset_turbo_s">0.35–0.7 s</small></button>
       </div>
-
-      <section class="card reveal" style="--d:3">
-        <h2 data-i18n="sec_location">📍 Location</h2>
-        <label class="field">
-          <select id="distance">
-            <option value="keep" data-i18n="loc_keep">Keep — as set on the site</option>
-            <optgroup label="Distance" data-i18n-label="grp_distance">
-              <option value="dist_near" data-i18n="opt_dist_near">Nearby · &lt;5 km</option>
-              <option value="dist_neighbors" data-i18n="opt_dist_neighbors">Neighbors · 10 km</option>
-              <option value="dist_notfar" data-i18n="opt_dist_notfar">Not far · 30 km</option>
-              <option value="dist_horizon" data-i18n="opt_dist_horizon">On the horizon · 50 km</option>
-              <option value="dist_far" data-i18n="opt_dist_far">Far, but close · 100 km</option>
-              <option value="dist_universe" data-i18n="opt_dist_universe">The whole universe · &gt;100 km</option>
-            </optgroup>
-            <optgroup label="Cities" data-i18n-label="grp_cities">
-              <option value="city_moscow" data-i18n-loc="city_moscow">Moscow</option>
-              <option value="city_spb" data-i18n-loc="city_spb">Saint Petersburg</option>
-              <option value="city_london" data-i18n-loc="city_london">London</option>
-              <option value="city_ny" data-i18n-loc="city_ny">New York</option>
-              <option value="city_paris" data-i18n-loc="city_paris">Paris</option>
-              <option value="city_la" data-i18n-loc="city_la">Los Angeles</option>
-              <option value="city_berlin" data-i18n-loc="city_berlin">Berlin</option>
-              <option value="city_dubai" data-i18n-loc="city_dubai">Dubai</option>
-              <option value="city_istanbul" data-i18n-loc="city_istanbul">Istanbul</option>
-              <option value="city_singapore" data-i18n-loc="city_singapore">Singapore</option>
-            </optgroup>
-            <option value="custom" data-i18n="loc_custom">✏️ Other city…</option>
-          </select>
-        </label>
-        <label class="field slidein" id="customCityRow" hidden>
-          <span data-i18n="city_label">City name</span>
-          <input type="text" id="customCity" placeholder="e.g., Tbilisi" data-i18n-ph="city_ph" autocomplete="off">
-          <small data-i18n="city_hint">It will be found via the location popup search on the site</small>
-        </label>
-        <div class="toggle-row">
-          <span data-i18n-html="autofilters_row">Auto-apply filter <small>otherwise the current one on the site is used</small></span>
-          <label class="switch"><input type="checkbox" id="autoFilters"><i></i></label>
-        </div>
-      </section>
-
-      <section class="card reveal" style="--d:4">
-        <h2 data-i18n="sec_speed">🚀 Speed</h2>
-        <div class="presets" id="presets">
-          <button type="button" class="preset" data-preset="calm"><i>🐢</i><b data-i18n="preset_calm">Calm</b><small data-i18n="preset_calm_s">1.5–3 s</small></button>
-          <button type="button" class="preset" data-preset="normal"><i>⚖️</i><b data-i18n="preset_normal">Normal</b><small data-i18n="preset_normal_s">0.8–1.2 s</small></button>
-          <button type="button" class="preset" data-preset="turbo"><i>🚀</i><b data-i18n="preset_turbo">Turbo</b><small data-i18n="preset_turbo_s">0.35–0.7 s</small></button>
-        </div>
-        <details class="adv" id="advBox">
-          <summary><span data-i18n="adv_summary">Fine tuning</span><i class="chev" aria-hidden="true"></i></summary>
-          <div class="adv-body">
-            <div class="grid2">
-              <label class="field"><span data-i18n="f_min">Min delay, ms</span><input type="number" id="minDelay" min="0" step="100"></label>
-              <label class="field"><span data-i18n="f_max">Max delay, ms</span><input type="number" id="maxDelay" min="0" step="100"></label>
-            </div>
-            <div class="grid2">
-              <label class="field"><span data-i18n="f_longpause">Long pause every</span><input type="number" id="longPauseEvery" min="0" step="1"></label>
-              <label class="field"><span data-i18n-html="f_cap">Daily cap <small>0 = off</small></span><input type="number" id="dailyCap" min="0" step="10"></label>
-            </div>
-            <div class="grid2">
-              <label class="field"><span data-i18n="f_smin">Scroll pause min, ms</span><input type="number" id="scrollPauseMin" min="0" step="100"></label>
-              <label class="field"><span data-i18n="f_smax">Scroll pause max, ms</span><input type="number" id="scrollPauseMax" min="0" step="100"></label>
-            </div>
-          </div>
-        </details>
-        <div class="toggle-row">
-          <span data-i18n-html="dryrun_row">Dry-run <small>highlight only, no clicks</small></span>
-          <label class="switch"><input type="checkbox" id="dryRun"><i></i></label>
-        </div>
-      </section>
-
-      <details class="hints reveal" style="--d:5">
-        <summary><span data-i18n="hints_summary">💡 How to use</span><i class="chev" aria-hidden="true"></i></summary>
-        <div class="hints-body">
-          <p data-i18n-html="hint1">Open the <b>pure.app</b> feed and hit <b>Start</b>. The first time, enable <b>Dry-run</b> — hearts get highlighted without any clicks.</p>
-          <p data-i18n-html="hint2">You can <b>close</b> this window — liking continues in the background, the counter shows on the icon. The tab shows a <b>“…started debugging this browser”</b> banner — that is expected: do not dismiss it and do not open DevTools on that tab.</p>
+      <details class="advanced" id="advBox">
+        <summary><span data-i18n="adv_summary">Fine tuning</span><span class="chevron"></span></summary>
+        <div class="advanced-body">
+          <div class="grid2"><label class="field"><span data-i18n="f_min">Min delay, ms</span><input type="number" id="minDelay" min="0" step="100"></label><label class="field"><span data-i18n="f_max">Max delay, ms</span><input type="number" id="maxDelay" min="0" step="100"></label></div>
+          <div class="grid2"><label class="field"><span data-i18n="f_longpause">Long pause every</span><input type="number" id="longPauseEvery" min="0" step="1"></label><label class="field"><span data-i18n-html="f_cap">Daily cap <small>0 = off</small></span><input type="number" id="dailyCap" min="0" step="10"></label></div>
+          <div class="grid2"><label class="field"><span data-i18n="f_smin">Scroll pause min, ms</span><input type="number" id="scrollPauseMin" min="0" step="100"></label><label class="field"><span data-i18n="f_smax">Scroll pause max, ms</span><input type="number" id="scrollPauseMax" min="0" step="100"></label></div>
         </div>
       </details>
-    </main>
-  </div>
+      <label class="switch-row"><span data-i18n-html="instant_row">No pause <small>continue after each safety check</small></span><span class="switch"><input id="instantPace" type="checkbox" checked><i></i></span></label>
+      <label class="switch-row"><span data-i18n-html="dryrun_row">Check without clicks <small>highlight only, no likes</small></span><span class="switch"><input id="dryRun" type="checkbox"><i></i></span></label>
+    </section>
 
-  <div class="toast" id="toast" data-i18n="toast_saved">✓ Saved</div>
+    <footer class="footer-actions"><button id="diagBtn" class="text-button" type="button" data-i18n="copy_diag">Copy diagnostics</button><span>v3.0.0</span></footer>
+  </main>
+  <div class="toast" id="toast" data-i18n="toast_saved">Saved</div>
   <script src="i18n.js"></script>
   <script src="popup.js"></script>
 </body>

@@ -7,16 +7,6 @@
   const I18N = window.__PURE_I18N || { lang: 'en', t: (k) => k, locationLabel: (k) => k };
   const LOG = '[PureLiker]';
 
-  // Content scripts can't observe page fetch — inject an interceptor into the page context.
-  (function injectPageScript() {
-    try {
-      const s = document.createElement('script');
-      s.src = chrome.runtime.getURL('src/inject.js');
-      s.onload = function () { s.remove(); };
-      (document.head || document.documentElement).appendChild(s);
-    } catch (e) { console.warn(LOG, 'inject failed', e); }
-  })();
-
   const DEFAULTS = {
     minDelay: 800,
     maxDelay: 1200,
@@ -30,7 +20,10 @@
     dailyCap: 0,               // 0 = unlimited
     scrollPauseMin: 600,
     scrollPauseMax: 1400,
-    maxScrollTries: 15
+    maxScrollTries: 15,
+    instant: true,
+    pacingSchemaVersion: 3,
+    scrollPacingConfigured: true
   };
 
   const state = {
@@ -40,7 +33,12 @@
     statusText: I18N.t('status_stopped'),
     currentMode: null,
     liked: new Map(),          // id -> like timestamp (epoch ms)
-    lastLike: null,            // {ts, ok, blocked, status} from inject.js
+    lastLike: null,            // last CDP Network result
+    phase: 'stopped',
+    attempt: null,
+    pending: new Map(),       // request-seen attempts awaiting their final HTTP result
+    lastEvent: null,
+    dryRunSeen: new Set(),
     cfg: Object.assign({}, DEFAULTS),
     counters: { session: 0, today: 0, total: 0, day: todayStr() },
     startedAt: null,
@@ -48,9 +46,30 @@
     lastError: null
   };
 
-  function todayStr() { return new Date().toISOString().slice(0, 10); }
+  function todayStr() {
+    const d = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+  }
   function rand(a, b) { return a + Math.random() * (b - a); }
-  function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
+  const pendingSleeps = new Set();
+  function sleep(ms) {
+    return new Promise((resolve) => {
+      const item = { timer: null, resolve };
+      item.timer = setTimeout(() => {
+        pendingSleeps.delete(item);
+        resolve();
+      }, Math.max(0, Number(ms) || 0));
+      pendingSleeps.add(item);
+    });
+  }
+  function cancelSleeps() {
+    for (const item of pendingSleeps) {
+      clearTimeout(item.timer);
+      item.resolve();
+    }
+    pendingSleeps.clear();
+  }
 
   // Likes on Pure expire exactly 24h after being set — the profile can be liked
   // again after that, so entries are only treated as "liked" within the TTL.
@@ -59,7 +78,8 @@
   let likedPersistTimer = null;
 
   function likedRecently(id) {
-    const ts = state.liked.get(id);
+    const value = state.liked.get(id);
+    const ts = value && typeof value === 'object' ? value.ts : value;
     return !!ts && (Date.now() - ts) < LIKE_TTL_MS;
   }
 
@@ -69,15 +89,15 @@
       likedPersistTimer = null;
       try {
         const obj = {};
-        for (const [id, ts] of state.liked) obj[id] = ts;
-        chrome.storage.local.set({ likedMap: obj });
+        for (const [id, value] of state.liked) obj[id] = value;
+        chrome.storage.local.set({ likedMapV3: obj, storageSchemaVersion: 3 });
       } catch (e) {}
     }, 1000);
   }
 
-  function markLiked(id) {
+  function markLiked(id, outcome) {
     if (!id) return;
-    state.liked.set(id, Date.now());
+    state.liked.set(id, { ts: Date.now(), outcome: outcome || 'confirmed' });
     if (state.liked.size > LIKED_CAP) {
       // Map preserves insertion order — drop the oldest entries.
       const keep = Array.from(state.liked).slice(-LIKED_CAP);
@@ -86,63 +106,59 @@
     persistLikedSoon();
   }
 
-  // Like results from the fetch interceptor: confirms real likes (200/201) and
-  // catches blocking/captcha (403/429).
-  window.addEventListener('message', function (ev) {
-    const d = ev.data;
-    if (!d || d.source !== 'PURE_AUTO_LIKER') return;
-    if (d.type === 'PURE_LIKE_RESULT') {
-      state.lastLike = { ts: Date.now(), ok: !!d.ok, blocked: !!d.blocked, status: d.status };
-      if (d.blocked) {
-        state.lastError = I18N.t('err_blocked', { status: d.status });
-        autoPause(state.lastError);
-      }
-    }
-  });
-
-  // The DOM does not reflect like state; the only "already liked" signal is a
-  // toast shown on a repeated click — watch for it via MutationObserver.
-  // Matched by text phrases AND by the toast bubble's SVG path (language-
-  // independent). Any toast this close to a like click means "already liked",
-  // and waitLikeOutcome only reads the timestamp within its 500ms window.
+  // Notification backgrounds are shared by Pure's match and "already liked"
+  // banners. Only exact text is accepted as an already-liked signal.
   let lastAlreadyToastTs = 0;
-  function nodeLooksLikeToast(node) {
-    const pref = SEL.toastBlobPathPrefix;
-    if (!pref || !node.querySelectorAll) return false;
-    for (const p of node.querySelectorAll('svg path')) {
-      const d = (p.getAttribute('d') || '').trim();
-      if (d.indexOf(pref) === 0) return true;
-    }
-    return false;
+  const textPhrases = (key, fallback) => (SEL.text && SEL.text[key]) || fallback;
+  function nodeText(node) { return String((node && node.textContent) || '').replace(/\s+/g, ' ').trim(); }
+  function textMatches(node, phrases) {
+    const text = nodeText(node);
+    return phrases.some((phrase) => phrase && text.indexOf(phrase) !== -1);
+  }
+  function visiblePhrase(phrases) {
+    return Array.from(document.querySelectorAll('body *')).some((node) => {
+      if (!node || node.children.length > 8 || !textMatches(node, phrases)) return false;
+      const r = node.getBoundingClientRect();
+      const cs = getComputedStyle(node);
+      const opacity = Number(cs.opacity);
+      return r.width > 0 && r.height > 0 && r.right > 0 && r.bottom > 0 &&
+        r.left < window.innerWidth && r.top < window.innerHeight &&
+        cs.visibility !== 'hidden' && cs.display !== 'none' &&
+        (!Number.isFinite(opacity) || opacity > 0.05) && cs.pointerEvents !== 'none';
+    });
+  }
+  function matchBannerVisible() {
+    const phrases = textPhrases('matchPhrases', ['ЭТО МЭТЧ!', 'Чувства взаимны', 'ЛАВИНА МЭТЧЕЙ', 'IT’S A MATCH!', "IT'S A MATCH!", 'Like is mutual.', 'IT’S A MULTIMATCH']);
+    return visiblePhrase(phrases);
   }
   function startToastObserver() {
-    const phrases = (SEL.text && SEL.text.alreadyLikedPhrases) || ['Лайк уже был'];
+    const phrases = textPhrases('alreadyLikedPhrases', ['Лайк уже был!', 'Лайк уже был', 'Already liked', 'Like already sent']);
+    const matches = textPhrases('matchPhrases', ['ЭТО МЭТЧ!', 'Чувства взаимны', 'ЛАВИНА МЭТЧЕЙ', 'IT’S A MATCH!', "IT'S A MATCH!", 'Like is mutual.', 'IT’S A MULTIMATCH']);
     try {
       const obs = new MutationObserver((muts) => {
         for (const m of muts) {
-          for (const node of m.addedNodes) {
+          const nodes = Array.from(m.addedNodes || []);
+          if (m.type === 'characterData' && m.target && m.target.parentElement) nodes.push(m.target.parentElement);
+          for (const node of nodes) {
             if (node.nodeType !== 1) continue;
-            if (nodeLooksLikeToast(node)) { lastAlreadyToastTs = Date.now(); return; }
-            const txt = node.textContent || '';
-            for (const ph of phrases) {
-              if (txt.indexOf(ph) !== -1) { lastAlreadyToastTs = Date.now(); return; }
-            }
+            if (textMatches(node, matches)) continue;
+            if (textMatches(node, phrases)) lastAlreadyToastTs = Date.now();
           }
         }
       });
-      obs.observe(document.body, { childList: true, subtree: true });
+      obs.observe(document.body, { childList: true, characterData: true, subtree: true });
     } catch (e) { console.warn(LOG, 'toast observer failed', e); }
   }
 
   // Pure rejects clicks with isTrusted=false, so all clicks go through the
   // background worker as CDP Input.dispatchMouseEvent (chrome.debugger).
-  function trustedClickAt(btn) {
+  function trustedClickAt(btn, expected) {
     const r = btn.getBoundingClientRect();
     const x = Math.round(r.left + r.width / 2);
     const y = Math.round(r.top + r.height / 2);
     return new Promise((resolve) => {
       try {
-        chrome.runtime.sendMessage({ cmd: 'trustedClick', x, y }, (resp) => {
+        chrome.runtime.sendMessage({ cmd: 'trustedClick', x, y, expected: expected || {} }, (resp) => {
           if (chrome.runtime.lastError) { resolve({ ok: false, error: chrome.runtime.lastError.message }); return; }
           resolve(resp || { ok: false, error: I18N.t('err_noresp') });
         });
@@ -156,10 +172,10 @@
 
   // Programmatic scrollTop doesn't wake the virtualized feed's lazy loading —
   // only a trusted wheel event does.
-  function trustedWheel(x, y, deltaY) {
+  function trustedWheel(x, y, deltaY, expected) {
     return new Promise((resolve) => {
       try {
-        chrome.runtime.sendMessage({ cmd: 'trustedWheel', x, y, deltaY }, (resp) => {
+        chrome.runtime.sendMessage({ cmd: 'trustedWheel', x, y, deltaY, expected: expected || {} }, (resp) => {
           void chrome.runtime.lastError; resolve(resp || { ok: false });
         });
       } catch (e) { resolve({ ok: false, error: String(e) }); }
@@ -169,6 +185,9 @@
   // Pure's React inputs ignore synthetic input events the same way they ignore
   // synthetic clicks — city search typing must go through CDP Input.insertText.
   function trustedType(text) {
+    const active = document.activeElement;
+    const gate = genericInteractionGate(active);
+    if (!gate.ok) return Promise.resolve({ ok: false, blocked: true, error: gate.reason });
     return new Promise((resolve) => {
       try {
         chrome.runtime.sendMessage({ cmd: 'trustedType', text }, (resp) => {
@@ -202,19 +221,22 @@
       try { el.scrollIntoView({ block: 'center', behavior: 'auto' }); } catch (e) {}
       await sleep(60);
     }
+    const gate = genericInteractionGate(el);
+    if (!gate.ok) return { ok: false, blocked: true, error: gate.reason };
     return await trustedClickAt(el);
   }
 
   function feedDiag() {
     const list = document.querySelector(SEL.feedListSelector);
-    const scope = list || document.body;
+    const scope = list;
+    if (!scope) return 'container=NO buttons=0 with-svg=0 unliked-hearts=0 liked=0';
     const btns = scope.querySelectorAll('button');
     let likeable = 0, liked = 0, withSvg = 0;
     for (const b of btns) {
       if (b.querySelector('svg path')) withSvg++;
       if (isLikeButton(b)) likeable++; else if (isLikedHeart(b)) liked++;
     }
-    return 'container=' + (list ? 'yes' : 'NO→body') +
+    return 'container=yes' +
            ' buttons=' + btns.length + ' with-svg=' + withSvg +
            ' unliked-hearts=' + likeable + ' liked=' + liked;
   }
@@ -229,7 +251,10 @@
   function autoPause(reason) {
     state.paused = true;
     state.running = false;
+    state.phase = 'paused';
     state.statusText = I18N.t('status_pause_prefix') + reason;
+    state.lastEvent = reason;
+    cancelSleeps();
     console.warn(LOG, 'auto-pause:', reason);
   }
 
@@ -275,24 +300,55 @@
     return null;
   }
 
-  // All not-yet-liked heart buttons currently in the DOM. Falls back to the whole
-  // document if the feed container is missing — the heart path is specific enough.
-  function findLikeTargets() {
-    const list = document.querySelector(SEL.feedListSelector) || document.body;
+  // All not-yet-liked heart buttons currently in the actual feed only.
+  function findLikeTargets(skipVisualMarkId, includeOffscreen) {
+    const list = document.querySelector(SEL.feedListSelector);
+    if (!list) return [];
     const out = [];
     const buttons = list.querySelectorAll('button');
     for (const btn of buttons) {
-      if (!isLikeButton(btn)) continue;
       const info = cardInfo(btn);
       if (!info) continue;
+      if ([...state.pending.values()].some((item) => item.id === info.id)) continue;
       if (likedRecently(info.id)) continue;
+      if (state.cfg.dryRun && state.dryRunSeen.has(info.id)) continue;
       if (isLikedHeart(btn)) {
-        markLiked(info.id);
+        // During a retry, Pure may optimistically paint the heart before the
+        // request exists. Keep that profile available instead of persisting a
+        // false "already" outcome; the caller will pause safely.
+        if (info.id !== skipVisualMarkId) markLiked(info.id, 'already');
         continue;
       }
+      // The virtualized list can keep future cards mounted below the viewport.
+      // Never wait on an off-screen heart: let runPass advance the real feed
+      // scroller and re-scan after Pure mounts the next visible cards.
+      if (!includeOffscreen && !isInViewport(btn)) continue;
+      if (!isLikeButton(btn)) continue;
       out.push({ btn, id: info.id, root: info.root });
     }
     return out;
+  }
+
+  async function revealTarget(target, myGen) {
+    const sc = getScroller();
+    const gate = scrollGate(sc);
+    if (!gate.ok || !target || !target.btn || !target.btn.isConnected) return false;
+    try {
+      target.btn.scrollIntoView({ block: 'center', inline: 'center', behavior: 'auto' });
+      await sleep(70);
+    } catch (e) { return false; }
+    return engineAlive(myGen) && interactionGate(target).ok;
+  }
+
+  function nearestTarget(targets) {
+    const list = document.querySelector(SEL.feedListSelector);
+    if (!list || !targets.length) return null;
+    const r = list.getBoundingClientRect();
+    const center = r.top + r.height / 2;
+    return targets.slice().sort((a, b) => {
+      const ar = a.btn.getBoundingClientRect(), br = b.btn.getBoundingClientRect();
+      return Math.abs(ar.top + ar.height / 2 - center) - Math.abs(br.top + br.height / 2 - center);
+    })[0] || null;
   }
 
   function isInViewport(el) {
@@ -301,6 +357,85 @@
       const vh = window.innerHeight || document.documentElement.clientHeight;
       return r.width > 0 && r.height > 0 && r.top >= 4 && r.bottom <= vh - 4;
     } catch (e) { return false; }
+  }
+
+  function pointInsideElement(el, x, y) {
+    try {
+      const hit = document.elementFromPoint(x, y);
+      return !!hit && (hit === el || el.contains(hit));
+    } catch (e) { return false; }
+  }
+
+  function genericInteractionGate(el) {
+    if (captchaVisible()) return { ok: false, reason: 'captcha' };
+    if (matchBannerVisible()) return { ok: false, reason: 'match-banner' };
+    if (!el || !el.isConnected || !hasVisibleRect(el)) return { ok: false, reason: 'element-gone' };
+    const r = el.getBoundingClientRect();
+    if (!pointInsideElement(el, r.left + r.width / 2, r.top + r.height / 2)) return { ok: false, reason: 'covered' };
+    return { ok: true };
+  }
+
+  function hasVisibleRect(el) {
+    try {
+      const r = el.getBoundingClientRect();
+      const w = window.innerWidth || document.documentElement.clientWidth;
+      const h = window.innerHeight || document.documentElement.clientHeight;
+      return r.width > 0 && r.height > 0 && r.right > 0 && r.bottom > 0 && r.left < w && r.top < h;
+    } catch (e) { return false; }
+  }
+
+  function interactionGate(target) {
+    if (captchaVisible()) return { ok: false, reason: 'captcha' };
+    if (matchBannerVisible()) return { ok: false, reason: 'match-banner' };
+    const list = document.querySelector(SEL.feedListSelector);
+    if (!list || !hasVisibleRect(list)) return { ok: false, reason: 'feed-hidden' };
+    if (!target || !target.btn || !target.btn.isConnected) return { ok: false, reason: 'card-gone' };
+    if (!isInViewport(target.btn) || !isLikeButton(target.btn) || isLikedHeart(target.btn)) return { ok: false, reason: 'heart-changed' };
+    const r = target.btn.getBoundingClientRect();
+    if (!pointInsideElement(target.btn, r.left + r.width / 2, r.top + r.height / 2)) return { ok: false, reason: 'covered' };
+    const current = cardInfo(target.btn);
+    if (!current || current.id !== target.id) return { ok: false, reason: 'wrong-card' };
+    return { ok: true };
+  }
+
+  function scrollGate(sc) {
+    if (captchaVisible()) return { ok: false, reason: 'captcha' };
+    if (matchBannerVisible()) return { ok: false, reason: 'match-banner' };
+    if (!sc || !hasVisibleRect(sc)) return { ok: false, reason: 'feed-hidden' };
+    const r = sc.getBoundingClientRect();
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + Math.min(r.height, window.innerHeight) / 2);
+    if (!hit || !(hit === sc || sc.contains(hit))) return { ok: false, reason: 'scroller-covered' };
+    return { ok: true };
+  }
+
+  async function waitForInteractionGate(target, timeoutMs, myGen) {
+    const started = Date.now();
+    let lastReason = 'unknown';
+    state.phase = 'waiting_overlay';
+    while (engineAlive(myGen) && Date.now() - started < timeoutMs) {
+      if (!target.btn || !target.btn.isConnected) {
+        const fresh = findLikeTargets(target.id, true).find((item) => item.id === target.id);
+        if (fresh) {
+          target.btn = fresh.btn;
+          target.root = fresh.root;
+        }
+      }
+      const gate = interactionGate(target);
+      if (gate.ok) {
+        await sleep(90);
+        const stable = interactionGate(target);
+        if (stable.ok) { state.phase = 'clicking'; return stable; }
+        lastReason = stable.reason;
+      } else {
+        lastReason = gate.reason;
+        if (gate.reason === 'captcha') break;
+      }
+      if (lastReason === 'match-banner') state.lastEvent = I18N.t('event_wait_banner');
+      else if (lastReason === 'covered' || lastReason === 'scroller-covered') state.lastEvent = I18N.t('event_covered');
+      await sleep(70);
+    }
+    console.warn(LOG, 'interaction gate blocked:', lastReason);
+    return { ok: false, reason: lastReason };
   }
 
   function highlight(root, btn) {
@@ -314,7 +449,7 @@
   }
 
   // The virtualized feed scrolls inside a nested overflow:auto div, not the
-  // document: explicit selector → closest scrollable ancestor of the list → document.
+  // document: explicit selector → closest scrollable ancestor of the list.
   function getScroller() {
     const explicit = document.querySelector(SEL.scrollContainerSelector);
     if (explicit && explicit.scrollHeight > explicit.clientHeight + 20) return explicit;
@@ -329,8 +464,7 @@
       } catch (e) {}
       el = el.parentElement;
     }
-    if (explicit) return explicit;
-    return document.scrollingElement || document.documentElement;
+    return explicit && explicit.scrollHeight > explicit.clientHeight + 20 ? explicit : null;
   }
 
   function cardIds() {
@@ -341,6 +475,13 @@
   // scroll offset / height growth / card-set change, so the engine can't stall.
   async function advanceFeed(aggressive) {
     const sc = getScroller();
+    const scrollCheck = scrollGate(sc);
+    if (!scrollCheck.ok) {
+      if (scrollCheck.reason === 'match-banner') state.lastEvent = I18N.t('event_wait_banner');
+      else state.lastEvent = I18N.t('event_covered');
+      await sleep(250);
+      return false;
+    }
     const beforeTop = sc.scrollTop;
     const beforeH = sc.scrollHeight;
     const before = cardIds();
@@ -357,11 +498,11 @@
         cy = Math.round(r.top + Math.min(r.height, window.innerHeight) / 2);
       }
     } catch (e) {}
-    if (cx == null) { cx = Math.round(window.innerWidth / 2); cy = Math.round(window.innerHeight / 2); }
+    if (cx == null) return false;
 
     const bursts = hard ? 3 : 1;
     for (let i = 0; i < bursts; i++) {
-      await trustedWheel(cx, cy, Math.round(step / bursts));
+      await trustedWheel(cx, cy, Math.round(step / bursts), { feed: true });
       if (bursts > 1) await sleep(50);
     }
 
@@ -372,7 +513,7 @@
       try { sc.scrollTop = sc.scrollHeight; } catch (e) {}
     }
 
-    await sleep(hard ? rand(450, 700) : rand(200, 320));
+    await sleep(hard ? rand(120, 180) : rand(60, 100));
 
     const after = cardIds();
     const afterKey = after.length + '|' + (after[after.length - 1] || '');
@@ -605,26 +746,139 @@
       // Neutral keys map to the site's locale-specific label; legacy configs
       // with raw labels pass through locationLabel() unchanged.
       else if (want && want !== 'keep') want = I18N.locationLabel(want);
-      if (want && want !== 'keep') await setLocationFilter(want);
-    } catch (e) { console.warn(LOG, 'applyFilters error', e); }
-    return true;
-  }
-
-  async function waitLikeOutcome(btn, t0, timeoutMs) {
-    while (Date.now() - t0 < timeoutMs) {
-      if (lastAlreadyToastTs > t0) return 'already';
-      if (state.lastLike && state.lastLike.ts > t0) {
-        if (state.lastLike.blocked) return 'blocked';
-        if (state.lastLike.ok) return 'liked-new';
-        return 'rejected';
-      }
-      if (!btn.isConnected) return 'liked-new';  // card removed — the like went through
-      await sleep(15);
+      if (want && want !== 'keep') return await setLocationFilter(want);
+      return true;
+    } catch (e) {
+      console.warn(LOG, 'applyFilters error', e);
+      state.filterNote = { ok: false, text: I18N.t('note_filter_error') };
+      return false;
     }
-    return 'uncertain';
   }
 
-  // Dry-run diagnostics: what distinguishes a liked button from an unliked one.
+  const attemptWaiters = new Map();
+  function armAttempt(attemptId, cardId) {
+    let resolveReady;
+    const ready = new Promise((resolve) => { resolveReady = resolve; });
+    let resolveRequest;
+    const request = new Promise((resolve) => { resolveRequest = resolve; });
+    const result = new Promise((resolve) => {
+      const waiter = { resolve, resolveRequest, requestSeen: false, noRequestTimer: null, timer: null };
+      waiter.timer = setTimeout(() => {
+        attemptWaiters.delete(attemptId);
+        waiter.resolveRequest({ phase: 'timeout', status: 0 });
+        resolve({ phase: 'timeout', status: 0 });
+      }, 8500);
+      waiter.noRequestTimer = setTimeout(() => {
+        if (!waiter.requestSeen && attemptWaiters.has(attemptId)) {
+          clearTimeout(waiter.timer);
+          attemptWaiters.delete(attemptId);
+          waiter.resolveRequest({ phase: 'no_request', status: 0 });
+          resolve({ phase: 'no_request', status: 0 });
+        }
+      }, 1500);
+      attemptWaiters.set(attemptId, waiter);
+      try {
+        chrome.runtime.sendMessage({ cmd: 'attempt.arm', attemptId, cardId }, (resp) => {
+          const error = chrome.runtime.lastError;
+          resolveReady(!error && !!(resp && resp.ok !== false));
+        });
+      } catch (e) {
+        resolveReady(false);
+        clearTimeout(waiter.timer);
+        clearTimeout(waiter.noRequestTimer);
+        attemptWaiters.delete(attemptId);
+        resolveRequest({ phase: 'network_error', status: 0, errorText: String(e) });
+        resolve({ phase: 'network_error', status: 0, errorText: String(e) });
+      }
+    });
+    return { ready, request, result };
+  }
+
+  function cancelAttempt(attemptId) {
+    const waiter = attemptWaiters.get(attemptId);
+    if (waiter) {
+      clearTimeout(waiter.timer);
+      clearTimeout(waiter.noRequestTimer);
+      attemptWaiters.delete(attemptId);
+      waiter.resolveRequest({ phase: 'cancelled', status: 0 });
+      waiter.resolve({ phase: 'cancelled', status: 0 });
+    }
+    try { chrome.runtime.sendMessage({ cmd: 'attempt.cancel', attemptId }, () => void chrome.runtime.lastError); } catch (e) {}
+  }
+
+  function finishAttempt(message) {
+    const waiter = attemptWaiters.get(message.attemptId);
+    if (!waiter) return;
+    if (message.phase === 'request_pending') {
+      waiter.requestSeen = true;
+      clearTimeout(waiter.noRequestTimer);
+      waiter.resolveRequest(message);
+      return;
+    }
+    clearTimeout(waiter.timer);
+    clearTimeout(waiter.noRequestTimer);
+    attemptWaiters.delete(message.attemptId);
+    if (!waiter.requestSeen) waiter.resolveRequest(message);
+    waiter.resolve(message);
+  }
+
+  const MAX_PENDING_REQUESTS = 2;
+  function watchPendingAttempt(attemptId, target, result, myGen) {
+    state.pending.set(attemptId, { id: target.id, startedAt: Date.now() });
+    result.then((outcome) => {
+      state.pending.delete(attemptId);
+      if (outcome.phase === 'confirmed') {
+        markLiked(target.id, 'confirmed');
+        bumpCounters();
+        state.phase = 'confirmed';
+        state.lastEvent = I18N.t('event_confirmed');
+        console.log(LOG, 'confirmed id=', target.id, 'status=', outcome.status);
+        return;
+      }
+      const alreadyPhrases = textPhrases('alreadyLikedPhrases', ['Лайк уже был!', 'Лайк уже был', 'Already liked', 'Like already sent']);
+      if (outcome.phase === 'already' || visiblePhrase(alreadyPhrases)) {
+        markLiked(target.id, 'already');
+        state.phase = 'already';
+        state.lastEvent = I18N.t('event_already');
+        return;
+      }
+      if (state.gen !== myGen || !state.running || state.paused) return;
+      if (outcome.phase === 'blocked' || [401, 403, 429].indexOf(Number(outcome.status)) !== -1) {
+        const reason = I18N.t('err_blocked', { status: outcome.status || '?' });
+        autoPause(reason);
+        state.lastError = reason;
+        return;
+      }
+      const reason = I18N.t('err_unconfirmed');
+      autoPause(reason);
+      state.lastError = reason;
+    }).catch(() => {
+      state.pending.delete(attemptId);
+      if (state.gen === myGen && state.running && !state.paused) {
+        state.lastError = I18N.t('err_unconfirmed');
+        autoPause(state.lastError);
+      }
+    });
+  }
+
+  chrome.runtime.onMessage.addListener((msg) => {
+    if (!msg || !msg.cmd) return;
+    if (msg.cmd === 'network.likeResult') {
+      state.lastLike = Object.assign({ ts: Date.now() }, msg);
+      if (msg.phase === 'request_pending') {
+        state.phase = 'request_pending';
+        state.lastEvent = I18N.t('event_request_pending');
+      }
+      finishAttempt(msg);
+      return;
+    }
+    if (msg.cmd === 'debuggerLost') {
+      autoPause(I18N.t('err_debugger_lost'));
+      state.lastError = I18N.t('err_debugger_lost');
+    }
+  });
+
+  // Check-without-clicks diagnostics: what distinguishes a liked button from an unliked one.
   function heartDiag(btn) {
     const svg = btn.querySelector('svg');
     const path = svg && svg.querySelector('path');
@@ -640,54 +894,124 @@
     };
   }
 
-  async function likeOne(target) {
-    // block:'nearest' avoids pulling the feed upwards; CDP click coordinates are
-    // taken right before the click.
-    if (!isInViewport(target.btn)) {
-      target.btn.scrollIntoView({ block: 'nearest', behavior: 'auto' });
-      await sleep(rand(80, 160));
-    }
-
+  async function likeOne(target, myGen) {
     if (state.cfg.dryRun) {
+      state.dryRunSeen.add(target.id);
       highlight(target.root, target.btn);
-      state.liked.set(target.id, Date.now()); // session-only, not persisted
+      state.lastEvent = I18N.t('event_dry_run');
       console.log(LOG, '[DRY-RUN] heart id=', target.id, heartDiag(target.btn));
       return true;
     }
 
-    // Race guard: skip without clicking if the card got liked meanwhile.
     if (likedRecently(target.id) || isLikedHeart(target.btn) || !isLikeButton(target.btn)) {
-      markLiked(target.id);
-      console.log(LOG, 'skip (already liked) id=', target.id);
+      markLiked(target.id, 'already');
+      state.lastEvent = I18N.t('event_already');
       return true;
     }
 
-    highlight(target.root, target.btn);
-    const t0 = Date.now();
-    const click = await trustedClickAt(target.btn);
-    if (!click || !click.ok) {
-      const reason = I18N.t('err_click', { err: (click && click.error) || '?' });
+    for (let attemptNo = 0; attemptNo < 2; attemptNo++) {
+      while (state.pending.size >= MAX_PENDING_REQUESTS && engineAlive(myGen)) await sleep(120);
+      if (!engineAlive(myGen)) return false;
+      if (attemptNo > 0) {
+        state.phase = 'retry_wait';
+        state.lastEvent = I18N.t('event_retry');
+        await sleep(2000);
+        if (!engineAlive(myGen)) return false;
+        const fresh = findLikeTargets(target.id).find((item) => item.id === target.id);
+        if (!fresh) {
+          const reason = I18N.t('err_unconfirmed');
+          autoPause(reason);
+          state.lastError = reason;
+          return false;
+        }
+        target = fresh;
+      }
+
+      const gate = await waitForInteractionGate(target, 15000, myGen);
+      if (!engineAlive(myGen)) return false;
+      if (!gate.ok) {
+        const reason = gate.reason === 'match-banner' ? I18N.t('err_match_timeout') : I18N.t('err_interaction_blocked');
+        autoPause(reason);
+        state.lastError = reason;
+        return false;
+      }
+
+      highlight(target.root, target.btn);
+      const attemptId = 'a-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7);
+      lastAlreadyToastTs = 0;
+      state.attempt = { id: attemptId, cardId: target.id, number: attemptNo + 1 };
+      const armed = armAttempt(attemptId, target.id);
+      if (!(await armed.ready)) {
+        cancelAttempt(attemptId);
+        const reason = I18N.t('err_unconfirmed');
+        autoPause(reason);
+        state.lastError = reason;
+        return false;
+      }
+      const rect = target.btn.getBoundingClientRect();
+      const click = await new Promise((resolve) => {
+        try {
+          chrome.runtime.sendMessage({
+            cmd: 'trustedClick',
+            x: Math.round(rect.left + rect.width / 2),
+            y: Math.round(rect.top + rect.height / 2),
+            expected: { cardId: target.id }
+          }, (resp) => {
+            if (chrome.runtime.lastError) resolve({ ok: false, error: chrome.runtime.lastError.message });
+            else resolve(resp || { ok: false, error: I18N.t('err_noresp') });
+          });
+        } catch (e) { resolve({ ok: false, error: String(e) }); }
+      });
+      if (!engineAlive(myGen)) return false;
+      if (!click || !click.ok) {
+        cancelAttempt(attemptId);
+        if (click && click.blocked && attemptNo === 0) continue;
+        const reason = I18N.t('err_click', { err: (click && click.error) || '?' });
+        autoPause(reason);
+        state.lastError = reason;
+        return false;
+      }
+
+      const requestState = await armed.request;
+      if (requestState.phase === 'request_pending') {
+        const pendingId = state.attempt.id;
+        state.attempt = null;
+        watchPendingAttempt(pendingId, target, armed.result, myGen);
+        return true;
+      }
+
+      const outcome = await armed.result;
+      state.attempt = null;
+      if (!engineAlive(myGen)) return false;
+      if (outcome.phase === 'confirmed') {
+        markLiked(target.id, 'confirmed');
+        bumpCounters();
+        state.phase = 'confirmed';
+        state.lastEvent = I18N.t('event_confirmed');
+        console.log(LOG, 'confirmed id=', target.id, 'status=', outcome.status);
+        return true;
+      }
+      const alreadyPhrases = textPhrases('alreadyLikedPhrases', ['Лайк уже был!', 'Лайк уже был', 'Already liked', 'Like already sent']);
+      if (outcome.phase === 'already' || lastAlreadyToastTs > Date.now() - 8500 || visiblePhrase(alreadyPhrases)) {
+        markLiked(target.id, 'already');
+        state.phase = 'already';
+        state.lastEvent = I18N.t('event_already');
+        return true;
+      }
+      if (outcome.phase === 'blocked' || [401, 403, 429].indexOf(Number(outcome.status)) !== -1) {
+        const reason = I18N.t('err_blocked', { status: outcome.status || '?' });
+        autoPause(reason);
+        state.lastError = reason;
+        return false;
+      }
+      if ((outcome.phase === 'no_request' || outcome.phase === 'network_error' || outcome.phase === 'timeout' || Number(outcome.status) >= 500) && attemptNo === 0) continue;
+      const reason = I18N.t('err_unconfirmed');
       autoPause(reason);
       state.lastError = reason;
       return false;
     }
-
-    // Short window to catch blocking or the "already liked" toast. Absent a
-    // signal the like counts as successful: the trusted click is reliable,
-    // liked cards are pre-filtered by SVG path, and inject.js often fails to
-    // load under Pure's CSP — network confirmation can't be depended on.
-    const outcome = await waitLikeOutcome(target.btn, t0, 30);
-    if (outcome === 'blocked') return false; // auto-pause already triggered
-
-    if (outcome === 'already' || outcome === 'rejected') {
-      markLiked(target.id);
-      console.log(LOG, 'already liked/rejected, skipping id=', target.id, '(', outcome, ')');
-      return true;
-    }
-    markLiked(target.id);
-    bumpCounters();
-    console.log(LOG, 'liked id=', target.id, '(', outcome, ') session=', state.counters.session, 'today=', state.counters.today);
-    return true;
+    autoPause(I18N.t('err_unconfirmed'));
+    return false;
   }
 
   function bumpCounters() {
@@ -703,7 +1027,7 @@
     const cap = state.cfg.dailyCap | 0;
     if (!cap) return false;
     if (state.counters.day !== todayStr()) return false;
-    return state.counters.today >= cap;
+    return state.counters.today + state.pending.size >= cap;
   }
 
   function modeLabel() {
@@ -732,9 +1056,15 @@
 
       const targets = findLikeTargets();
       if (targets.length === 0) {
+        const mounted = findLikeTargets(undefined, true);
+        const nearest = nearestTarget(mounted);
+        if (nearest && await revealTarget(nearest, myGen)) continue;
         const progressed = await advanceFeed(stuck >= 3);
         if (progressed) {
           stuck = 0;
+          // "No pause" only removes the artificial wait between likes. Keep
+          // scroll pacing independent so the virtual feed can render and load
+          // the next batch before the next wheel event.
           const sMin = Math.max(0, Number(state.cfg.scrollPauseMin) || 0);
           const sMax = Math.max(sMin, Number(state.cfg.scrollPauseMax) || sMin);
           state.statusText = I18N.t('status_scroll');
@@ -757,24 +1087,31 @@
       const t = targets[0];
       state.statusText = I18N.t('status_like');
       try {
-        await likeOne(t);
+        await likeOne(t, myGen);
       } catch (e) {
         console.warn(LOG, 'like error', e);
-        markLiked(t.id);
+        state.lastError = I18N.t('err_unconfirmed');
+        autoPause(state.lastError);
       }
       if (!engineAlive(myGen)) break;
 
-      // Sanitize: numbers, non-negative, min<=max (sleep must not get NaN).
-      let minD = Math.max(0, Number(state.cfg.minDelay) || 0);
-      let maxD = Math.max(minD, Number(state.cfg.maxDelay) || minD);
-      let delay = rand(minD, maxD);
-      if (state.cfg.longPauseEvery > 0 && state.counters.session > 0 &&
-          state.counters.session % state.cfg.longPauseEvery === 0) {
-        delay = rand(state.cfg.longPauseMinMs, state.cfg.longPauseMaxMs);
-        state.statusText = I18N.t('status_longpause');
-        console.log(LOG, 'long pause', Math.round(delay / 1000), 's');
+      // Instant mode keeps the request/overlay safety checks but removes the
+      // artificial wait. The three legacy presets still use their saved pace.
+      let delay = 0;
+      if (!state.cfg.instant) {
+        const minD = Math.max(0, Number(state.cfg.minDelay) || 0);
+        const maxD = Math.max(minD, Number(state.cfg.maxDelay) || minD);
+        delay = rand(minD, maxD);
+        if (state.cfg.longPauseEvery > 0 && state.counters.session > 0 &&
+            state.counters.session % state.cfg.longPauseEvery === 0) {
+          delay = rand(state.cfg.longPauseMinMs, state.cfg.longPauseMaxMs);
+          state.statusText = I18N.t('status_longpause');
+          console.log(LOG, 'long pause', Math.round(delay / 1000), 's');
+        } else {
+          console.log(LOG, 'pause', Math.round(delay), 'ms (min=', minD, 'max=', maxD, ')');
+        }
       } else {
-        console.log(LOG, 'pause', Math.round(delay), 'ms (min=', minD, 'max=', maxD, ')');
+        console.log(LOG, 'instant pace');
       }
       await sleep(delay);
     }
@@ -783,17 +1120,28 @@
   function engineAlive(myGen) { return state.running && !state.paused && state.gen === myGen; }
 
   async function runEngine() {
+    cancelSleeps();
     const myGen = ++state.gen;
     state.running = true;
     state.paused = false;
+    state.phase = 'running';
     state.lastError = null;
+    state.lastEvent = null;
+    state.dryRunSeen.clear();
     state.counters.session = 0;
     state.startedAt = Date.now();
     state.statusText = I18N.t('status_starting');
     updateBadge();
     console.log(LOG, 'engine started, gen=', myGen, '|', feedDiag());
 
-    await applyFilters();
+    if (!(await applyFilters())) {
+      const reason = (state.filterNote && state.filterNote.text) || I18N.t('note_filter_error');
+      autoPause(reason);
+      state.lastError = reason;
+      detachDebugger();
+      updateBadge();
+      return;
+    }
 
     // Never stops on its own: when the feed is exhausted, take a short breath
     // and re-enter — new profiles may appear.
@@ -814,6 +1162,7 @@
 
     if (state.gen === myGen) {   // only the latest run may clean up shared state
       state.running = false;
+      state.phase = state.paused ? 'paused' : 'stopped';
       state.currentMode = null;
       detachDebugger();
       updateBadge();
@@ -823,7 +1172,7 @@
 
   function loadCfg() {
     return new Promise((resolve) => {
-      chrome.storage.local.get(['cfg', 'counters', 'likedMap', 'likedIds'], (data) => {
+      chrome.storage.local.get(['cfg', 'counters', 'likedMapV3', 'likedMap', 'likedIds', 'storageSchemaVersion'], (data) => {
         state.cfg = Object.assign({}, DEFAULTS, data.cfg || {});
         if (data.counters) {
           state.counters.total = data.counters.total || 0;   // all-time, never reset
@@ -833,14 +1182,30 @@
           }
         }
         const now = Date.now();
-        if (data.likedMap && typeof data.likedMap === 'object') {
-          for (const id in data.likedMap) {
-            const ts = data.likedMap[id];
-            if (ts && (now - ts) < LIKE_TTL_MS) state.liked.set(id, ts);
+        if (data.cfg && (data.cfg.pacingSchemaVersion !== 3 || !data.cfg.scrollPacingConfigured)) {
+          // Preserve the user's old Calm/Normal/Turbo values. New installs
+          // and old configs use the explicit instant toggle independently.
+          state.cfg.instant = data.cfg.instant !== false;
+          if (!data.cfg.scrollPacingConfigured && Number(data.cfg.scrollPauseMin) === 0 && Number(data.cfg.scrollPauseMax) === 0) {
+            state.cfg.scrollPauseMin = DEFAULTS.scrollPauseMin;
+            state.cfg.scrollPauseMax = DEFAULTS.scrollPauseMax;
           }
-        } else if (Array.isArray(data.likedIds)) {
-          // migration from the old timestamp-less format: treat as fresh
-          for (const id of data.likedIds) state.liked.set(id, now);
+          state.cfg.pacingSchemaVersion = 3;
+          state.cfg.scrollPacingConfigured = true;
+          try { chrome.storage.local.set({ cfg: state.cfg }); } catch (e) {}
+        }
+        if (data.storageSchemaVersion === 3 && data.likedMapV3 && typeof data.likedMapV3 === 'object') {
+          for (const id in data.likedMapV3) {
+            const value = data.likedMapV3[id];
+            const ts = value && typeof value === 'object' ? value.ts : value;
+            if (ts && (now - ts) < LIKE_TTL_MS) state.liked.set(id, value && typeof value === 'object' ? value : { ts, outcome: 'confirmed' });
+          }
+        } else {
+          // v2 persisted uncertain outcomes. They cannot be distinguished from
+          // confirmed likes, so clear only the stale dedupe cache once. Counters
+          // and settings remain untouched.
+          try { chrome.storage.local.remove(['likedMap', 'likedIds']); } catch (e) {}
+          try { chrome.storage.local.set({ storageSchemaVersion: 3, likedMapV3: {} }); } catch (e) {}
         }
         resolve();
       });
@@ -862,8 +1227,26 @@
       startedAt: state.startedAt,
       filterNote: state.filterNote,
       lastError: state.lastError,
+      lastHttpStatus: state.lastLike ? Number(state.lastLike.status) || 0 : 0,
+      phase: state.phase,
+      attempt: state.attempt ? { number: state.attempt.number } : null,
+      pending: state.pending.size,
+      lastEvent: state.lastEvent,
       onFeed: !!document.querySelector(SEL.feedListSelector)
     };
+  }
+
+  function cancelAllAttempts() {
+    for (const [id, waiter] of attemptWaiters) {
+      clearTimeout(waiter.timer);
+      clearTimeout(waiter.noRequestTimer);
+      waiter.resolveRequest({ phase: 'cancelled', status: 0 });
+      waiter.resolve({ phase: 'cancelled', status: 0 });
+      try { chrome.runtime.sendMessage({ cmd: 'attempt.cancel', attemptId: id }, () => void chrome.runtime.lastError); } catch (e) {}
+    }
+    attemptWaiters.clear();
+    state.pending.clear();
+    state.attempt = null;
   }
 
   chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
@@ -879,9 +1262,18 @@
     if (msg.cmd === 'stop') {
       state.gen++;            // invalidate the active loop — it exits at the next check
       state.running = false; state.paused = false;
+      state.phase = 'stopped';
       state.statusText = I18N.t('status_stopped'); state.currentMode = null;
+      cancelSleeps();
+      cancelAllAttempts();
       detachDebugger();
       updateBadge();
+      sendResponse(statusPayload());
+      return;
+    }
+    if (msg.cmd === 'resume') {
+      if (!state.paused) { sendResponse(statusPayload()); return; }
+      runEngine();
       sendResponse(statusPayload());
       return;
     }

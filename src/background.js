@@ -1,125 +1,307 @@
-/*
- * Pure Auto-Liker — background service worker.
- * Sends TRUSTED (isTrusted=true) input via chrome.debugger / CDP. This is the
- * only way an extension can press a button that the site guards with an
- * isTrusted check (anti-bot).
- *
- * While attached, Chrome shows the "…started debugging this browser" banner on
- * the tab. Closing it detaches the debugger and breaks the clicks.
- */
-const LOG = '[PureLiker/bg]';
-const attached = new Set(); // tabIds with an attached debugger
+/* Pure Auto-Liker — trusted input and network controller. */
+(function () {
+  'use strict';
 
-function attach(tabId) {
-  return new Promise((resolve, reject) => {
-    if (attached.has(tabId)) { resolve(); return; }
-    chrome.debugger.attach({ tabId }, '1.3', () => {
-      if (chrome.runtime.lastError) { reject(chrome.runtime.lastError); return; }
-      attached.add(tabId);
-      console.log(LOG, 'debugger attached to tab', tabId);
-      resolve();
+  const LOG = '[PureLiker/bg]';
+  const LIKE_URL = /\/users\/[^/]+\/reactions\/sent\/likes(?:[/?#]|$)/i;
+  const REQUEST_TTL = 8000;
+  const attached = new Set();
+  const armed = new Map();
+  const requests = new Map();
+  const sessionStore = chrome.storage.session || null;
+  let run = { tabId: null, phase: 'stopped', runId: 0, startedAt: null, lastError: null };
+
+  function persistRun() {
+    if (!sessionStore) return;
+    try { sessionStore.set({ pureRun: run }); } catch (e) {}
+  }
+
+  if (sessionStore) {
+    try {
+      sessionStore.get(['pureRun'], (data) => {
+        if (data && data.pureRun && typeof data.pureRun === 'object') {
+          run = Object.assign(run, data.pureRun);
+          if (run.phase === 'running' || run.phase === 'waiting') run.phase = 'recovering';
+        }
+      });
+    } catch (e) {}
+  }
+
+  function sendTab(tabId, message) {
+    return new Promise((resolve) => {
+      if (tabId == null) { resolve(null); return; }
+      try {
+        chrome.tabs.sendMessage(tabId, message, (response) => {
+          void chrome.runtime.lastError;
+          resolve(response || null);
+        });
+      } catch (e) { resolve(null); }
     });
-  });
-}
+  }
 
-function detach(tabId) {
-  return new Promise((resolve) => {
-    if (!attached.has(tabId)) { resolve(); return; }
-    chrome.debugger.detach({ tabId }, () => { attached.delete(tabId); resolve(); });
-  });
-}
+  function sendLikeEvent(tabId, payload) {
+    sendTab(tabId, Object.assign({ cmd: 'network.likeResult' }, payload));
+  }
 
-function cmd(tabId, method, params) {
-  return new Promise((resolve, reject) => {
-    chrome.debugger.sendCommand({ tabId }, method, params || {}, (res) => {
-      if (chrome.runtime.lastError) { reject(chrome.runtime.lastError); return; }
-      resolve(res);
+  function requestMap(tabId) {
+    let map = requests.get(tabId);
+    if (!map) { map = new Map(); requests.set(tabId, map); }
+    return map;
+  }
+
+  function pruneRequests(tabId) {
+    const map = requests.get(tabId);
+    if (!map) return;
+    const now = Date.now();
+    for (const [requestId, item] of map) if (now - item.startedAt > REQUEST_TTL) map.delete(requestId);
+    if (!map.size) requests.delete(tabId);
+  }
+
+  function cmd(tabId, method, params) {
+    return new Promise((resolve, reject) => {
+      chrome.debugger.sendCommand({ tabId }, method, params || {}, (result) => {
+        if (chrome.runtime.lastError) { reject(chrome.runtime.lastError); return; }
+        resolve(result);
+      });
     });
-  });
-}
+  }
 
-async function trustedClick(tabId, x, y) {
-  await attach(tabId);
-  await cmd(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none', pointerType: 'mouse' });
-  await cmd(tabId, 'Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1, pointerType: 'mouse' });
-  await cmd(tabId, 'Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1, pointerType: 'mouse' });
-}
-
-// Programmatic scrollTop doesn't trigger the virtualized feed's lazy loading —
-// a trusted wheel event does.
-async function trustedWheel(tabId, x, y, deltaY) {
-  await attach(tabId);
-  await cmd(tabId, 'Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY, pointerType: 'mouse' });
-}
-
-// Types into the focused field. Input.insertText behaves like real typing —
-// Pure's React inputs accept it, unlike synthetic input events.
-async function trustedType(tabId, text) {
-  await attach(tabId);
-  await cmd(tabId, 'Input.insertText', { text: String(text || '') });
-}
-
-const KEYS = { Escape: { key: 'Escape', code: 'Escape', vk: 27 } };
-async function trustedKey(tabId, name) {
-  const k = KEYS[name];
-  if (!k) throw new Error('unknown key: ' + name);
-  await attach(tabId);
-  await cmd(tabId, 'Input.dispatchKeyEvent', { type: 'rawKeyDown', key: k.key, code: k.code, windowsVirtualKeyCode: k.vk, nativeVirtualKeyCode: k.vk });
-  await cmd(tabId, 'Input.dispatchKeyEvent', { type: 'keyUp', key: k.key, code: k.code, windowsVirtualKeyCode: k.vk, nativeVirtualKeyCode: k.vk });
-}
-
-chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-  const tabId = sender.tab && sender.tab.id;
-  if (!msg || !msg.cmd || !tabId) return;
-
-  if (msg.cmd === 'trustedClick') {
-    trustedClick(tabId, msg.x, msg.y).then(
-      () => sendResponse({ ok: true }),
-      (e) => {
-        console.warn(LOG, 'trustedClick error', e);
-        sendResponse({ ok: false, error: String((e && e.message) || e) });
+  function guardExpression(x, y, expected) {
+    const args = JSON.stringify({ x, y, cardId: String(expected.cardId || '') });
+    return `(() => {
+      const a = ${args};
+      const hit = document.elementFromPoint(a.x, a.y);
+      const btn = hit && hit.closest ? hit.closest('button') : null;
+      if (!btn) return { ok: false, reason: 'no-button' };
+      const paths = Array.from(btn.querySelectorAll('svg path')).map(p => String(p.getAttribute('d') || '').trim());
+      const unliked = paths.some(d => d.indexOf('M16.0004 30.7899') === 0);
+      const liked = paths.some(d => d.indexOf('M31.089 3.51995') === 0);
+      let card = btn;
+      let cardId = '';
+      while (card && card !== document.body) {
+        const marker = card.querySelector && card.querySelector('[id^="announcement-animation-"]');
+        if (marker) { cardId = marker.id.replace(/^announcement-animation-/, '').replace(/-+$/, ''); break; }
+        card = card.parentElement;
       }
-    );
-    return true; // async
+      const r = btn.getBoundingClientRect();
+      return { ok: !!(unliked && !liked && cardId === a.cardId && r.width > 0 && r.height > 0), reason: unliked ? (cardId === a.cardId ? 'visible' : 'wrong-card') : 'not-unliked', cardId, tag: hit.tagName || '' };
+    })()`;
   }
 
-  if (msg.cmd === 'trustedWheel') {
-    trustedWheel(tabId, msg.x, msg.y, msg.deltaY).then(
-      () => sendResponse({ ok: true }),
-      (e) => sendResponse({ ok: false, error: String((e && e.message) || e) })
-    );
-    return true; // async
+  async function attach(tabId) {
+    if (attached.has(tabId)) return;
+    await new Promise((resolve, reject) => {
+      chrome.debugger.attach({ tabId }, '1.3', () => {
+        if (chrome.runtime.lastError) { reject(chrome.runtime.lastError); return; }
+        attached.add(tabId);
+        resolve();
+      });
+    });
+    try { await cmd(tabId, 'Network.enable', {}); }
+    catch (e) {
+      attached.delete(tabId);
+      try { await new Promise((resolve) => chrome.debugger.detach({ tabId }, resolve)); } catch (ignored) {}
+      throw e;
+    }
+    console.log(LOG, 'debugger attached + Network enabled', tabId);
   }
 
-  if (msg.cmd === 'trustedType') {
-    trustedType(tabId, msg.text).then(
-      () => sendResponse({ ok: true }),
-      (e) => sendResponse({ ok: false, error: String((e && e.message) || e) })
-    );
-    return true; // async
+  async function detach(tabId) {
+    armed.delete(tabId);
+    requests.delete(tabId);
+    if (!attached.has(tabId)) return;
+    await new Promise((resolve) => {
+      chrome.debugger.detach({ tabId }, () => { attached.delete(tabId); resolve(); });
+    });
   }
 
-  if (msg.cmd === 'trustedKey') {
-    trustedKey(tabId, msg.key).then(
-      () => sendResponse({ ok: true }),
-      (e) => sendResponse({ ok: false, error: String((e && e.message) || e) })
-    );
-    return true; // async
+  async function guardedClick(tabId, x, y, expected) {
+    await attach(tabId);
+    if (!expected || !expected.cardId) {
+      await cmd(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none', pointerType: 'mouse' });
+      await cmd(tabId, 'Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1, pointerType: 'mouse' });
+      await cmd(tabId, 'Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1, pointerType: 'mouse' });
+      return { ok: true };
+    }
+    const evaluateGuard = () => cmd(tabId, 'Runtime.evaluate', { expression: guardExpression(x, y, expected), returnByValue: true, awaitPromise: false });
+    let guard = await evaluateGuard();
+    if (!guard || !guard.result || !guard.result.value || !guard.result.value.ok) return { ok: false, blocked: true, error: (guard && guard.result && guard.result.value && guard.result.value.reason) || 'coordinate-guard' };
+    await cmd(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none', pointerType: 'mouse' });
+    guard = await evaluateGuard();
+    if (!guard || !guard.result || !guard.result.value || !guard.result.value.ok) return { ok: false, blocked: true, error: (guard && guard.result && guard.result.value && guard.result.value.reason) || 'coordinate-guard' };
+    await cmd(tabId, 'Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1, pointerType: 'mouse' });
+    await cmd(tabId, 'Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1, pointerType: 'mouse' });
+    return { ok: true };
   }
 
-  if (msg.cmd === 'badge') {
-    chrome.action.setBadgeBackgroundColor({ color: '#e6219a' });
-    chrome.action.setBadgeText({ tabId, text: msg.text || '' });
-    sendResponse({ ok: true });
-    return;
+  async function trustedWheel(tabId, x, y, deltaY, expected) {
+    await attach(tabId);
+    if (expected && expected.feed) {
+      const guard = await cmd(tabId, 'Runtime.evaluate', {
+        expression: `(() => { const list = document.querySelector('#recommendations-list'); const hit = document.elementFromPoint(${Number(x)}, ${Number(y)}); return !!(list && hit && (hit === list || list.contains(hit))); })()`,
+        returnByValue: true
+      });
+      if (!guard || !guard.result || !guard.result.value) return { ok: false, blocked: true, error: 'scroller-covered' };
+    }
+    await cmd(tabId, 'Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY, pointerType: 'mouse' });
+    return { ok: true };
   }
 
-  if (msg.cmd === 'detachDebugger') {
-    detach(tabId).then(() => sendResponse({ ok: true }));
-    return true;
+  async function trustedType(tabId, text) {
+    await attach(tabId);
+    await cmd(tabId, 'Input.insertText', { text: String(text || '') });
+    return { ok: true };
   }
-});
 
-// Forget state if the user dismissed the banner or closed the tab.
-chrome.debugger.onDetach.addListener((src) => { if (src.tabId != null) attached.delete(src.tabId); });
-chrome.tabs.onRemoved.addListener((tabId) => { attached.delete(tabId); });
+  const KEYS = { Escape: { key: 'Escape', code: 'Escape', vk: 27 } };
+  async function trustedKey(tabId, name) {
+    const k = KEYS[name];
+    if (!k) throw new Error('unknown key: ' + name);
+    await attach(tabId);
+    await cmd(tabId, 'Input.dispatchKeyEvent', { type: 'rawKeyDown', key: k.key, code: k.code, windowsVirtualKeyCode: k.vk, nativeVirtualKeyCode: k.vk });
+    await cmd(tabId, 'Input.dispatchKeyEvent', { type: 'keyUp', key: k.key, code: k.code, windowsVirtualKeyCode: k.vk, nativeVirtualKeyCode: k.vk });
+    return { ok: true };
+  }
+
+  async function findRunTab(preferredTabId) {
+    const tabs = await new Promise((resolve) => chrome.tabs.query({}, resolve));
+    const eligible = (tabs || []).filter((tab) => /^https:\/\/pure\.app\/app\//.test(tab.url || ''));
+    const preferred = eligible.find((tab) => tab.id === preferredTabId);
+    return preferred || eligible.sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0))[0] || null;
+  }
+
+  async function startRun(cfg, preferredTabId) {
+    const tab = await findRunTab(preferredTabId);
+    if (!tab) return { ok: false, error: 'open_feed' };
+    if (run.tabId != null && run.tabId !== tab.id) {
+      await sendTab(run.tabId, { cmd: 'stop' });
+      await detach(run.tabId);
+    }
+    run = { tabId: tab.id, phase: 'running', runId: run.runId + 1, startedAt: Date.now(), lastError: null };
+    persistRun();
+    const status = await sendTab(tab.id, { cmd: 'start', cfg });
+    if (!status) {
+      run.phase = 'paused';
+      run.lastError = 'content_unavailable';
+      persistRun();
+      return { ok: false, error: 'content_unavailable' };
+    }
+    return Object.assign({ ok: true, runTabId: tab.id }, status);
+  }
+
+  async function stopRun() {
+    const tabId = run.tabId;
+    run = { tabId: null, phase: 'stopped', runId: run.runId + 1, startedAt: null, lastError: null };
+    persistRun();
+    if (tabId != null) await sendTab(tabId, { cmd: 'stop' });
+    if (tabId != null) await detach(tabId);
+    return { ok: true, running: false, paused: false, statusText: 'stopped' };
+  }
+
+  chrome.debugger.onEvent.addListener((source, method, params) => {
+    const tabId = source && source.tabId;
+    if (tabId == null) return;
+    const map = requestMap(tabId);
+    if (method === 'Network.requestWillBeSent') {
+      const req = params && params.request;
+      const url = String((req && req.url) || '');
+      if (!req || String(req.method || '').toUpperCase() !== 'POST' || !LIKE_URL.test(url)) return;
+      const attempt = armed.get(tabId);
+      if (!attempt || Date.now() - attempt.armedAt > REQUEST_TTL) return;
+      armed.delete(tabId);
+      map.set(params.requestId, Object.assign({}, attempt, { requestId: params.requestId, startedAt: Date.now(), url }));
+      sendLikeEvent(tabId, { attemptId: attempt.attemptId, phase: 'request_pending', status: 0, url });
+      return;
+    }
+    if (method === 'Network.responseReceived') {
+      const item = map.get(params.requestId);
+      if (!item) return;
+      const status = Number(params.response && params.response.status) || 0;
+      map.delete(params.requestId);
+      const blocked = status === 401 || status === 403 || status === 429;
+      sendLikeEvent(tabId, { attemptId: item.attemptId, phase: status >= 200 && status < 300 ? 'confirmed' : blocked ? 'blocked' : 'rejected', status, url: item.url, blocked });
+      pruneRequests(tabId);
+      return;
+    }
+    if (method === 'Network.loadingFailed') {
+      const item = map.get(params.requestId);
+      if (!item) return;
+      map.delete(params.requestId);
+      sendLikeEvent(tabId, { attemptId: item.attemptId, phase: 'network_error', status: 0, errorText: params.errorText || '' });
+      pruneRequests(tabId);
+    }
+  });
+
+  chrome.debugger.onDetach.addListener((source) => {
+    const tabId = source && source.tabId;
+    if (tabId == null) return;
+    attached.delete(tabId);
+    armed.delete(tabId);
+    requests.delete(tabId);
+    if (run.tabId === tabId && run.phase === 'running') {
+      run.phase = 'paused';
+      run.lastError = 'debugger_lost';
+      persistRun();
+      sendTab(tabId, { cmd: 'debuggerLost' });
+    }
+  });
+
+  chrome.tabs.onRemoved.addListener((tabId) => {
+    attached.delete(tabId);
+    armed.delete(tabId);
+    requests.delete(tabId);
+    if (run.tabId === tabId) {
+      run = { tabId: null, phase: 'stopped', runId: run.runId + 1, startedAt: null, lastError: 'tab_closed' };
+      persistRun();
+    }
+  });
+
+  chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+    if (!msg || !msg.cmd) return;
+    const senderTabId = sender.tab && sender.tab.id;
+    const tabId = senderTabId != null ? senderTabId : run.tabId;
+    if (msg.cmd === 'run.start') { startRun(msg.cfg || {}, msg.preferredTabId).then(sendResponse); return true; }
+    if (msg.cmd === 'run.stop') { stopRun().then(sendResponse); return true; }
+    if (msg.cmd === 'run.resume') {
+      if (run.tabId == null) { sendResponse({ ok: false, error: 'no_run' }); return; }
+      sendTab(run.tabId, { cmd: 'resume' }).then((response) => sendResponse(Object.assign({ ok: true }, response || {})));
+      return true;
+    }
+    if (msg.cmd === 'run.status') {
+      sendTab(run.tabId, { cmd: 'getStatus' }).then((status) => sendResponse(Object.assign({ ok: true, runTabId: run.tabId, phase: run.phase, lastError: run.lastError }, status || { running: false, paused: run.phase === 'paused' })));
+      return true;
+    }
+    if (msg.cmd === 'config.save') {
+      chrome.storage.local.set({ cfg: msg.cfg || {} });
+      sendTab(run.tabId, { cmd: 'saveCfg', cfg: msg.cfg || {} }).then(() => sendResponse({ ok: true }));
+      return true;
+    }
+    if (msg.cmd === 'attempt.arm') {
+      if (tabId == null) { sendResponse({ ok: false, error: 'no_tab' }); return; }
+      armed.set(tabId, { attemptId: String(msg.attemptId || ''), cardId: String(msg.cardId || ''), armedAt: Date.now() });
+      sendResponse({ ok: true });
+      return;
+    }
+    if (msg.cmd === 'attempt.cancel') { if (tabId != null) armed.delete(tabId); sendResponse({ ok: true }); return; }
+    if (msg.cmd === 'trustedClick') {
+      if (tabId == null) { sendResponse({ ok: false, error: 'no_tab' }); return; }
+      guardedClick(tabId, Number(msg.x), Number(msg.y), msg.expected || {}).then(sendResponse, (e) => sendResponse({ ok: false, error: String(e && e.message || e) }));
+      return true;
+    }
+    if (msg.cmd === 'trustedWheel' || msg.cmd === 'trustedType' || msg.cmd === 'trustedKey') {
+      if (tabId == null) { sendResponse({ ok: false, error: 'no_tab' }); return; }
+      const task = msg.cmd === 'trustedWheel' ? trustedWheel(tabId, Number(msg.x), Number(msg.y), Number(msg.deltaY), msg.expected) : msg.cmd === 'trustedType' ? trustedType(tabId, msg.text) : trustedKey(tabId, msg.key);
+      task.then(sendResponse, (e) => sendResponse({ ok: false, error: String(e && e.message || e) }));
+      return true;
+    }
+    if (msg.cmd === 'badge') {
+      if (senderTabId != null) {
+        chrome.action.setBadgeBackgroundColor({ color: msg.color || '#E6219A' });
+        chrome.action.setBadgeText({ tabId: senderTabId, text: msg.text || '' });
+      }
+      sendResponse({ ok: true });
+      return;
+    }
+    if (msg.cmd === 'detachDebugger') { detach(tabId).then(() => sendResponse({ ok: true })); return true; }
+  });
+})();

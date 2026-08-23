@@ -3,27 +3,7 @@
   "use strict";
 
   var REPO = "kosttiik/pure-autoliker";
-  var FALLBACK_VERSION = "v2.2.3";
-
-  var TAGS = [
-    "pure auto liker", "pure autoliker", "pure auto-liker", "автолайкер pure", "пьюр автолайкер",
-    "пьюр автолайки", "пьюр автолайк", "пур автолайкер", "автолайки пьюр", "автолайк пьюр", "лайки пьюр",
-    "pure app автолайк", "pure.app бот", "пьюр бот", "бот пьюр", "авто лайки pure", "авто-лайки pure",
-    "автолайки pure", "pure autoliker github", "автоматизация лайков", "автоматизация пьюр", "расширение для pure",
-    "расширение пьюр", "chrome extension pure", "brave extension pure", "edge extension pure", "opera extension",
-    "vivaldi extension", "arc browser", "яндекс браузер pure", "пьюр яндекс браузер", "pure dating automation",
-    "auto like bot", "like bot pure", "pure знакомства бот", "пьюр знакомства", "свайпы pure", "свайпы пьюр",
-    "like automation", "mv3 extension", "manifest v3 liker", "chrome devtools protocol", "open source dating bot",
-    "pure feed liker", "авто-лайки для pure", "бот для pure", "бот для пьюр", "pure app bot", "auto swipe pure",
-    "like bot chrome", "pure app liker", "auto liker для pure", "pure бот лайки", "расширение chrome pure",
-    "pure app extension", "automate pure likes", "pure likes bot", "бесплатный автолайкер", "бесплатный автолайкер pure",
-    "скрипт лайков pure", "pure feed automation", "yandex browser extension", "pure знакомства автолайк",
-    "auto heart pure", "pure swipe bot", "массовые лайки pure", "массовые лайки пьюр", "pure app автоматизация",
-    "dating app auto liker", "pure liker github", "kosttiik pure autoliker", "browser extension likes",
-    "pure app chrome extension", "авто свайп pure", "pure feed bot", "gpl open source", "chromium extension",
-    "скачать автолайкер pure", "download pure autoliker", "pure app бот скачать", "автолайкинг pure",
-    "pure autoliker 2026", "пьюр автолайкер расширение"
-  ];
+  var FALLBACK_VERSION = "v3.0.0";
 
   var DICT = {
     en: {
@@ -35,15 +15,21 @@
       hero_meta_license: "Open license", hero_meta_version: "From GitHub releases", hero_meta_browsers: "Any Chromium browser",
       popup_subtitle: "smart auto-likes", popup_running: "Running", popup_paused: "Paused",
       popup_session: "session", popup_today: "today", popup_total: "total", popup_city: "Berlin", popup_hour: "hr",
-      popup_start: "Start", popup_stop: "Stop", popup_location: "Location", popup_speed: "Speed",
+      popup_start: "Start", popup_stop: "Stop", popup_location: "Location", popup_speed: "Pace",
       popup_city_full: "Berlin", popup_calm: "Calm", popup_normal: "Normal", popup_turbo: "Turbo",
-      popup_hint_title: "Tip:", popup_hint: "run the first pass with Dry-run — hearts get highlighted without any clicks.",
-      popup_dryrun: "Dry-run", popup_autofilter: "Auto-filter",
+      popup_calm_s: "1.5–3 s", popup_normal_s: "0.8–1.2 s", popup_turbo_s: "0.35–0.7 s",
+      instant_landing: "No pause between likes <small>scrolling remains paced</small>",
+      popup_hint_title: "Tip:", popup_hint: "run the first pass with Check without clicks — hearts get highlighted without any likes.",
+      popup_dryrun: "Check without clicks", popup_autofilter: "Auto-filter",
+      event_confirmed_landing: "Like confirmed", location_field_landing: "Feed location",
+      autofilter_landing: "Auto-apply filter", advanced_landing: "Fine tuning",
+      dryrun_landing: "Check without clicks", copy_diag_landing: "Copy diagnostics",
+      event_paused_landing: "Feed is covered — paused",
       how_eyebrow: "In 4 steps", how_title: "From install to first like in a couple of minutes",
       how_sub: "No sign-up and no servers. Everything runs locally, in your browser and under your own session.",
       step_1_title: "Install the extension", step_1_text: "Download the repo, turn on Developer mode and hit “Load unpacked”.",
       step_2_title: "Open the pure.app feed", step_2_text: "Log in to pure.app and open the profile feed.",
-      step_3_title: "Hit Start", step_3_text: "Pick a filter and speed. For the first run, enable Dry-run to check it.",
+      step_3_title: "Hit Start", step_3_text: "Pick a filter and speed. For the first run, enable Check without clicks.",
       step_4_title: "Likes run on their own", step_4_text: "Close the popup — it keeps going in the background, counter shows on the icon.",
       feat_eyebrow: "Features", feat_title: "Everything you need for tidy automation",
       feat_sub: "It likes smartly, remembers history and keeps a human rhythm — so everything looks natural.",
@@ -52,7 +38,7 @@
       feat_3_title: "City & radius filter", feat_3_text: "From “Nearby” to “Whole universe” or a specific city — the extension sets the filter for you.",
       feat_4_title: "Speed presets", feat_4_text: "Calm, Normal, Turbo — or fine-tune delays and scrolling by hand.",
       feat_5_title: "Runs in background", feat_5_text: "Close the popup and switch tabs — liking continues, counter on the icon.",
-      feat_6_title: "Dry-run mode", feat_6_text: "Highlights the hearts without clicking — a safe way to check the first run.",
+      feat_6_title: "Check without clicks", feat_6_text: "Highlights hearts without sending likes — a safe way to check the first run.",
       show_eyebrow: "The interface", show_title: "A tidy popup with everything at hand",
       show_sub: "Counters, status, location and speed on one screen. Fine-tuning and hints live just below.",
       show_1_title: "Live counters", show_1_text: "Likes this session, today and total — updated on the fly.",
@@ -74,7 +60,7 @@
       faq_6_q: "Is it free and what license?", faq_6_a: "Completely free and open source under the GNU GPL-3.0 license. The code is on GitHub — you can inspect, modify and build it yourself.",
       tags_eyebrow: "Keywords", tags_title: "This is what people search for",
       tags_sub: "Popular queries around auto-liking on Pure — the ones this project is found by.",
-      cta_title: "Ready to like on autopilot?", cta_sub: "Install it free from GitHub in a couple of minutes and run the first pass in Dry-run.",
+      cta_title: "Ready to like on autopilot?", cta_sub: "Install it free from GitHub in a couple of minutes and run the first pass without clicks.",
       cta_install: "Open on GitHub", cta_docs: "Read the README",
       footer_tagline: "Auto-likes for Pure · open-source", footer_license: "GPL-3.0 License", footer_releases: "Releases",
       footer_disclaimer: "This project is not affiliated with Pure and is made for educational purposes. Pure is a trademark of its respective owner. Automation may violate the service’s terms of use; use at your own risk. Licensed under the GNU GPL-3.0.",
@@ -87,17 +73,23 @@
       hero_sub: "Расширение для браузера, которое само лайкает новые профили в ленте pure.app — с человечным темпом, лимитами и фильтром по городу. Открытый код, ничего лишнего.",
       hero_cta_install: "Установить с GitHub", hero_cta_how: "Как это работает",
       hero_meta_license: "Открытая лицензия", hero_meta_version: "Из релизов GitHub", hero_meta_browsers: "Любой Chromium-браузер",
-      popup_subtitle: "умные автолайки", popup_running: "Работает", popup_paused: "Пауза",
+      popup_subtitle: "умные авто-лайки", popup_running: "Работает", popup_paused: "Пауза",
       popup_session: "сессия", popup_today: "сегодня", popup_total: "всего", popup_city: "Москва", popup_hour: "час",
-      popup_start: "Старт", popup_stop: "Стоп", popup_location: "Локация", popup_speed: "Скорость",
+      popup_start: "Старт", popup_stop: "Стоп", popup_location: "Локация", popup_speed: "Темп",
       popup_city_full: "Москва", popup_calm: "Спокойно", popup_normal: "Обычно", popup_turbo: "Турбо",
-      popup_hint_title: "Совет:", popup_hint: "первый запуск включите с Dry-run — сердечки подсветятся без кликов.",
-      popup_dryrun: "Dry-run", popup_autofilter: "Авто-фильтр",
+      popup_calm_s: "1,5–3 с", popup_normal_s: "0,8–1,2 с", popup_turbo_s: "0,35–0,7 с",
+      instant_landing: "Без паузы между лайками <small>прокрутка остаётся плавной</small>",
+      popup_hint_title: "Совет:", popup_hint: "первый запуск включите проверку без кликов — сердечки просто подсветятся.",
+      popup_dryrun: "Проверка без кликов", popup_autofilter: "Авто-фильтр",
+      event_confirmed_landing: "Лайк подтверждён", location_field_landing: "Локация ленты",
+      autofilter_landing: "Авто-выставлять фильтр", advanced_landing: "Точная настройка",
+      dryrun_landing: "Проверка без кликов", copy_diag_landing: "Скопировать диагностику",
+      event_paused_landing: "Лента перекрыта — пауза",
       how_eyebrow: "За 4 шага", how_title: "От установки до первого лайка — пара минут",
       how_sub: "Никакой регистрации и серверов. Всё работает локально, в вашем браузере и под вашей сессией.",
       step_1_title: "Установите расширение", step_1_text: "Скачайте репозиторий, включите режим разработчика и нажмите «Загрузить распакованное».",
       step_2_title: "Откройте ленту pure.app", step_2_text: "Залогиньтесь на pure.app и перейдите в ленту профилей.",
-      step_3_title: "Нажмите Start", step_3_text: "Выберите фильтр и скорость. На первый раз включите Dry-run для проверки.",
+      step_3_title: "Нажмите Start", step_3_text: "Выберите фильтр и скорость. На первый раз включите проверку без кликов.",
       step_4_title: "Лайки идут сами", step_4_text: "Закройте попап — процесс продолжится в фоне, счётчик виден на иконке.",
       feat_eyebrow: "Возможности", feat_title: "Всё, что нужно для аккуратной автоматизации",
       feat_sub: "Лайкает разумно, помнит историю и держит человеческий ритм — чтобы всё выглядело естественно.",
@@ -106,7 +98,7 @@
       feat_3_title: "Фильтр города и радиуса", feat_3_text: "От «Рядом» до «Вся вселенная» или конкретный город — расширение выставит фильтр за вас.",
       feat_4_title: "Пресеты скорости", feat_4_text: "Спокойно, Обычно, Турбо — или тонкая ручная настройка задержек и прокрутки.",
       feat_5_title: "Работа в фоне", feat_5_text: "Закройте попап и переключайте вкладки — лайки продолжаются, счётчик на иконке.",
-      feat_6_title: "Режим Dry-run", feat_6_text: "Подсвечивает сердечки без кликов — безопасный способ проверить первый запуск.",
+      feat_6_title: "Проверка без кликов", feat_6_text: "Подсвечивает сердечки без лайков — безопасный способ проверить первый запуск.",
       show_eyebrow: "Интерфейс", show_title: "Аккуратный попап, всё под рукой",
       show_sub: "Счётчики, статус, локация и скорость — на одном экране. Ниже — тонкая настройка и подсказки.",
       show_1_title: "Живые счётчики", show_1_text: "Лайки за сессию, за сегодня и всего — обновляются на лету.",
@@ -128,7 +120,7 @@
       faq_6_q: "Это бесплатно и какая лицензия?", faq_6_a: "Полностью бесплатно и с открытым кодом под лицензией GNU GPL-3.0. Код доступен на GitHub — можно проверить, изменить и собрать самому.",
       tags_eyebrow: "Ключевые слова", tags_title: "Ищут именно это",
       tags_sub: "Популярные запросы вокруг автолайков в Pure — по ним этот проект и находят.",
-      cta_title: "Готовы лайкать на автопилоте?", cta_sub: "Установите бесплатно с GitHub за пару минут и запустите первый проход в Dry-run.",
+      cta_title: "Готовы лайкать на автопилоте?", cta_sub: "Установите бесплатно с GitHub за пару минут и запустите первый проход без кликов.",
       cta_install: "Открыть на GitHub", cta_docs: "Читать README",
       footer_tagline: "Автолайки для Pure · open-source", footer_license: "Лицензия GPL-3.0", footer_releases: "Релизы",
       footer_disclaimer: "Проект не связан с Pure и создан в образовательных целях. Pure — товарный знак соответствующего владельца. Автоматизация может нарушать условия использования сервиса; используйте на свой страх и риск. Лицензия GNU GPL-3.0.",
@@ -155,6 +147,11 @@
       var key = nodes[i].getAttribute("data-i18n");
       if (D[key] != null) nodes[i].textContent = D[key];
     }
+    var htmlNodes = document.querySelectorAll("[data-i18n-html]");
+    for (var h = 0; h < htmlNodes.length; h++) {
+      var htmlKey = htmlNodes[h].getAttribute("data-i18n-html");
+      if (D[htmlKey] != null) htmlNodes[h].innerHTML = D[htmlKey];
+    }
     var btn = document.getElementById("langBtn");
     if (btn) btn.textContent = lang === "ru" ? "EN" : "RU";
   }
@@ -162,19 +159,6 @@
   function setLang(lang) {
     try { localStorage.setItem("pl_lang", lang); } catch (e) {}
     applyLang(lang);
-  }
-
-  function renderTags() {
-    var host = document.getElementById("tagsCloud");
-    if (!host) return;
-    var frag = document.createDocumentFragment();
-    for (var i = 0; i < TAGS.length; i++) {
-      var s = document.createElement("span");
-      s.className = "tag";
-      s.textContent = TAGS[i];
-      frag.appendChild(s);
-    }
-    host.appendChild(frag);
   }
 
   function setupReveal() {
@@ -214,21 +198,32 @@
     var el = document.getElementById("versionStat");
     if (!el) return;
     var norm = function (v) { v = String(v); return v.charAt(0).toLowerCase() === "v" ? v : "v" + v; };
+    var versionNumber = function (v) {
+      var m = norm(v).match(/^(?:v)?(\d+)\.(\d+)\.(\d+)/i);
+      return m ? (Number(m[1]) * 1000000 + Number(m[2]) * 1000 + Number(m[3])) : 0;
+    };
+    var setVersion = function (v) {
+      v = norm(v);
+      // Keep the landing aligned with the shipped extension before the first
+      // 3.0.0 release is published; newer GitHub releases remain dynamic.
+      if (versionNumber(v) < versionNumber(FALLBACK_VERSION)) v = FALLBACK_VERSION;
+      el.textContent = v;
+      document.querySelectorAll("[data-version]").forEach(function (node) { node.textContent = v; });
+    };
     fetch("https://api.github.com/repos/" + REPO + "/releases/latest")
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (d) {
-        if (d && d.tag_name) { el.textContent = norm(d.tag_name); return null; }
+        if (d && d.tag_name) { setVersion(d.tag_name); return null; }
         return fetch("https://api.github.com/repos/" + REPO + "/tags")
           .then(function (r) { return r.ok ? r.json() : []; })
           .then(function (tags) {
-            if (Array.isArray(tags) && tags[0] && tags[0].name) el.textContent = norm(tags[0].name);
+            if (Array.isArray(tags) && tags[0] && tags[0].name) setVersion(tags[0].name);
           });
       })
       .catch(function () {});
   }
 
   function init() {
-    renderTags();
     applyLang(detectLang());
     setupReveal();
     setupFaq();

@@ -1,7 +1,7 @@
 /*
  * Pure Auto-Liker — centralized selectors.
  * If a Pure release breaks button/filter detection, edit ONLY this file and
- * re-test with Dry-run first (it highlights hearts without clicking).
+ * re-test with Check without clicks first (it highlights hearts without clicking).
  *
  * styled-components class hashes (sc-*) change with every Pure release — never
  * rely on them as the primary anchor. SVG paths are stable across releases;
@@ -12,7 +12,8 @@
 
   window.__PURE.SEL = {
     feedListSelector: '#recommendations-list',
-    scrollContainerSelector: '.ptr__children',
+    // Live Pure DOM uses the recommendation list itself as the scroll owner.
+    scrollContainerSelector: '#recommendations-list',
 
     // Every card contains a div with id="announcement-animation-<24hex>-" —
     // used as the stable deduplication key.
@@ -54,7 +55,8 @@
       // Toast shown on a repeated like click — the only DOM signal of "already
       // liked". Checked in all site languages; the English variants are
       // unverified guesses (a miss only costs one redundant click, which is safe).
-      alreadyLikedPhrases: ['Лайк уже был', 'Already liked', 'Like already sent']
+      alreadyLikedPhrases: ['Лайк уже был!', 'Лайк уже был', 'Already liked', 'Like already sent'],
+      matchPhrases: ['ЭТО МЭТЧ!', 'Чувства взаимны', 'ЛАВИНА МЭТЧЕЙ', 'IT’S A MATCH!', "IT'S A MATCH!", 'Like is mutual.', 'IT’S A MULTIMATCH']
     },
 
     // Containers the site renders popups/portals into.

@@ -1,4 +1,4 @@
-# Pure Auto-Liker
+# Pure Auto-Liker 3.0
 
 A Chromium browser extension (Chrome, Brave, Edge, Opera, Vivaldi, Yandex
 Browser, etc.) that auto-likes profiles in the [pure.app](https://pure.app)
@@ -23,7 +23,7 @@ and Russian automatically, based on the browser's locale.
   search.
 - Runs in the background — you can close the popup and switch tabs; the like
   counter shows on the toolbar icon.
-- Dry-run: highlights the hearts without clicking, handy to check that it
+- Check without clicks: highlights the hearts without clicking, handy to check that it
   finds the right buttons.
 - Bilingual (en/ru) UI, picked automatically from the browser locale.
 
@@ -37,12 +37,18 @@ reason the feed is scrolled with a real wheel event — otherwise lazy loading
 doesn't kick in.
 
 While the extension is working, the browser shows a yellow "… is debugging this
-browser" banner. That's expected — clicks won't go through without it.
+browser" banner. That's expected — clicks won't go through without it. The
+extension observes Pure's reaction request through CDP Network and changes
+counters only after a successful `2xx` response.
 
 The liked/un-liked state is told apart by the heart's SVG path, not by color or
 class names (styled-component classes are hashed). All selectors and on-site
 text live in [`src/selectors.js`](src/selectors.js); if Pure changes its
-markup, that's the only place to touch.
+markup, that's the first place to inspect. Once Pure accepts a like request,
+the next candidate can be processed without waiting for the response; counters
+and the dedupe cache still update only after `2xx`, and at most two requests
+may be in flight. Match notifications and open chats block input until the
+feed is clear; they are never dismissed automatically.
 
 ## Install
 
@@ -65,28 +71,29 @@ pure.app tab.
 4. You can close the popup; liking continues in the background. To stop, open
    it again and hit **Stop**.
 
-For the first run, turn on **Dry-run**: confirm the hearts get highlighted and
+For the first run, turn on **Check without clicks**: confirm the hearts get highlighted and
 get a feel for the pace.
 
 ## Settings
 
 | Option | What it does |
 |---|---|
-| Location | Distance preset, a built-in city, or **✏️ Other city…** to type any city — it's found via the site's own location search. "Keep" leaves the site's current filter untouched. |
+| Location | Distance preset, a built-in city, or **Other city…** to type any city — it's found via the site's own location search. "Keep" leaves the site's current filter untouched. |
 | Auto-apply filter | Let the extension set the location filter on the site; otherwise the current one on the site is used as-is. |
-| Speed preset | Calm (1.5–3 s), Normal (0.8–1.2 s), or Turbo (0.35–0.7 s) delay between likes. |
+| Speed preset | Calm (1.5–3 s), Normal (0.8–1.2 s), or Turbo (0.35–0.7 s) between likes. The separate **No pause** switch continues as soon as the safety checks pass. |
 | Fine tuning → Min/Max delay | Manual override for the delay between likes, ms. |
 | Fine tuning → Long pause every | Take a long pause after N likes. |
 | Fine tuning → Daily cap | Stop after N likes per day (0 = no limit). |
 | Fine tuning → Scroll pause min/max | Pause between scroll steps over already-liked profiles, ms. |
-| Dry-run | Highlight only, no clicks. |
+| Check without clicks | Highlight only, no clicks. |
 
 ## Troubleshooting
 
 - **No debugging banner, no likes.** Close DevTools on the pure.app tab — the
   debugger can't attach while DevTools is open. Then restart.
-- **Highlights but doesn't like.** Most likely DevTools is open (see above), or
-  the debugging banner was dismissed.
+- **Highlights but doesn't like.** Most likely DevTools is open (see above),
+  the debugging banner was dismissed, or Pure returned a non-2xx response.
+  The extension pauses instead of counting an unconfirmed click.
 - **Doesn't find profiles / won't scroll.** Pure may have changed its markup.
   Open the console (clicks won't work with it open, but logs are visible), hit
   Start and check the pass-over-feed log line. If it reports zero un-liked
@@ -103,9 +110,9 @@ manifest.json            — MV3 manifest
 src/i18n.js               — en/ru dictionaries for the popup UI and on-site labels
 src/selectors.js          — DOM selectors and on-site text (edit here when markup changes)
 src/content.js            — core logic: search, scroll, timing, location filter
-src/background.js         — trusted clicks and scroll via chrome.debugger (CDP)
-src/inject.js             — fetch hook to detect blocks/captchas
+src/background.js         — trusted input, Network confirmation, and run state
 src/popup.html/.css/.js   — settings UI
+tests/                    — dependency-free engine and migration tests (`npm test`)
 icons/                    — toolbar and store icons
 ```
 
