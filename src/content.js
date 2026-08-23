@@ -37,6 +37,7 @@
     phase: 'stopped',
     attempt: null,
     pending: new Map(),       // request-seen attempts awaiting their final HTTP result
+    handledIds: new Set(),    // terminal outcomes in this run; blocks a stale SVG from being clicked twice
     lastEvent: null,
     dryRunSeen: new Set(),
     cfg: Object.assign({}, DEFAULTS),
@@ -301,7 +302,7 @@
   }
 
   // All not-yet-liked heart buttons currently in the actual feed only.
-  function findLikeTargets(skipVisualMarkId, includeOffscreen) {
+  function findLikeTargets(includeOffscreen) {
     const list = document.querySelector(SEL.feedListSelector);
     if (!list) return [];
     const out = [];
@@ -310,13 +311,12 @@
       const info = cardInfo(btn);
       if (!info) continue;
       if ([...state.pending.values()].some((item) => item.id === info.id)) continue;
-      if (likedRecently(info.id)) continue;
+      if (state.handledIds.has(info.id)) continue;
       if (state.cfg.dryRun && state.dryRunSeen.has(info.id)) continue;
       if (isLikedHeart(btn)) {
-        // During a retry, Pure may optimistically paint the heart before the
-        // request exists. Keep that profile available instead of persisting a
-        // false "already" outcome; the caller will pause safely.
-        if (info.id !== skipVisualMarkId) markLiked(info.id, 'already');
+        // A visually liked heart is enough to skip this mounted card. Do not
+        // write it to the persistent cache during a scan: only a network
+        // response or an explicit "already liked" toast may create `already`.
         continue;
       }
       // The virtualized list can keep future cards mounted below the viewport.
@@ -335,9 +335,18 @@
     if (!gate.ok || !target || !target.btn || !target.btn.isConnected) return false;
     try {
       target.btn.scrollIntoView({ block: 'center', inline: 'center', behavior: 'auto' });
-      await sleep(70);
+      await sleep(110);
     } catch (e) { return false; }
-    return engineAlive(myGen) && interactionGate(target).ok;
+    if (!engineAlive(myGen)) return false;
+    // Pure may recycle the button while scrollIntoView is settling. Refresh
+    // by card id before deciding that the target disappeared.
+    const fresh = findLikeTargets(true).find((item) => item.id === target.id);
+    if (fresh) {
+      target.btn = fresh.btn;
+      target.root = fresh.root;
+      return isInViewport(target.btn) && isLikeButton(target.btn);
+    }
+    return false;
   }
 
   function nearestTarget(targets) {
@@ -414,7 +423,7 @@
     state.phase = 'waiting_overlay';
     while (engineAlive(myGen) && Date.now() - started < timeoutMs) {
       if (!target.btn || !target.btn.isConnected) {
-        const fresh = findLikeTargets(target.id, true).find((item) => item.id === target.id);
+        const fresh = findLikeTargets(true).find((item) => item.id === target.id);
         if (fresh) {
           target.btn = fresh.btn;
           target.root = fresh.root;
@@ -471,6 +480,19 @@
     return Array.from(document.querySelectorAll('[id^="' + SEL.announcementIdPrefix + '"]')).map((e) => e.id);
   }
 
+  function observedCardPitch() {
+    const tops = Array.from(document.querySelectorAll('[id^="' + SEL.announcementIdPrefix + '"]'))
+      .map((el) => Math.round(el.getBoundingClientRect().top))
+      .filter((top) => Number.isFinite(top))
+      .sort((a, b) => a - b);
+    const unique = [];
+    for (const top of tops) if (!unique.length || top - unique[unique.length - 1] > 18) unique.push(top);
+    const diffs = unique.slice(1).map((top, i) => top - unique[i]).filter((diff) => diff > 40 && diff < 1200);
+    if (!diffs.length) return 462;
+    diffs.sort((a, b) => a - b);
+    return diffs[Math.floor(diffs.length / 2)] || 462;
+  }
+
   // Advance the feed downwards and force lazy loading. Progress is measured by
   // scroll offset / height growth / card-set change, so the engine can't stall.
   async function advanceFeed(aggressive) {
@@ -487,8 +509,13 @@
     const before = cardIds();
     const beforeKey = before.length + '|' + (before[before.length - 1] || '');
     const atBottom = sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 4;
+    // Cards are roughly 460 px apart while the live viewport is ~740 px high.
+    // Move by less than half a card pitch. Pure virtualizes cards aggressively,
+    // so a full-viewport wheel can move a heart through its only mounted window.
     const hard = aggressive || atBottom;
-    const step = Math.round(sc.clientHeight * (hard ? 1.6 : 0.9));
+    const pitch = observedCardPitch();
+    const viewportStep = Math.max(160, Math.round(sc.clientHeight * (hard ? 0.30 : 0.26)));
+    const step = Math.max(120, Math.min(viewportStep, Math.floor(pitch * 0.44)));
 
     let cx, cy;
     try {
@@ -500,20 +527,20 @@
     } catch (e) {}
     if (cx == null) return false;
 
-    const bursts = hard ? 3 : 1;
-    for (let i = 0; i < bursts; i++) {
-      await trustedWheel(cx, cy, Math.round(step / bursts), { feed: true });
-      if (bursts > 1) await sleep(50);
-    }
+    const wheel = await trustedWheel(cx, cy, step, { feed: true });
+    if (!wheel || wheel.blocked) return false;
 
-    // Programmatic fallback — strictly downwards and monotonic (scrollIntoView is
-    // avoided: it can scroll up and make the feed jitter).
-    try { sc.scrollTop = Math.max(sc.scrollTop, beforeTop + step); } catch (e) {}
+    // Programmatic fallback only when the trusted wheel did not move the
+    // actual list. This keeps lazy loading tied to a real wheel event without
+    // applying the delta twice.
+    if (sc.scrollTop - beforeTop < 4) {
+      try { sc.scrollTop = Math.min(sc.scrollHeight, beforeTop + step); } catch (e) {}
+    }
     if (sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 4) {
       try { sc.scrollTop = sc.scrollHeight; } catch (e) {}
     }
 
-    await sleep(hard ? rand(120, 180) : rand(60, 100));
+    await sleep(hard ? rand(180, 260) : rand(140, 220));
 
     const after = cardIds();
     const afterKey = after.length + '|' + (after[after.length - 1] || '');
@@ -827,7 +854,11 @@
     state.pending.set(attemptId, { id: target.id, startedAt: Date.now() });
     result.then((outcome) => {
       state.pending.delete(attemptId);
+      // A Stop or a newer Start invalidates this watcher. Its late network
+      // response must not mutate the next run's counters or dedupe set.
+      if (state.gen !== myGen || !state.running || state.paused) return;
       if (outcome.phase === 'confirmed') {
+        state.handledIds.add(target.id);
         markLiked(target.id, 'confirmed');
         bumpCounters();
         state.phase = 'confirmed';
@@ -837,6 +868,7 @@
       }
       const alreadyPhrases = textPhrases('alreadyLikedPhrases', ['Лайк уже был!', 'Лайк уже был', 'Already liked', 'Like already sent']);
       if (outcome.phase === 'already' || visiblePhrase(alreadyPhrases)) {
+        state.handledIds.add(target.id);
         markLiked(target.id, 'already');
         state.phase = 'already';
         state.lastEvent = I18N.t('event_already');
@@ -903,8 +935,11 @@
       return true;
     }
 
-    if (likedRecently(target.id) || isLikedHeart(target.btn) || !isLikeButton(target.btn)) {
-      markLiked(target.id, 'already');
+    // The current SVG state wins over the historical cache. A profile can be
+    // unliked manually after a previous run; in that case send one fresh
+    // attempt and let Pure return either 2xx or an explicit already-liked
+    // outcome instead of silently skipping it.
+    if (isLikedHeart(target.btn) || !isLikeButton(target.btn)) {
       state.lastEvent = I18N.t('event_already');
       return true;
     }
@@ -917,7 +952,7 @@
         state.lastEvent = I18N.t('event_retry');
         await sleep(2000);
         if (!engineAlive(myGen)) return false;
-        const fresh = findLikeTargets(target.id).find((item) => item.id === target.id);
+        const fresh = findLikeTargets().find((item) => item.id === target.id);
         if (!fresh) {
           const reason = I18N.t('err_unconfirmed');
           autoPause(reason);
@@ -984,6 +1019,7 @@
       state.attempt = null;
       if (!engineAlive(myGen)) return false;
       if (outcome.phase === 'confirmed') {
+        state.handledIds.add(target.id);
         markLiked(target.id, 'confirmed');
         bumpCounters();
         state.phase = 'confirmed';
@@ -993,6 +1029,7 @@
       }
       const alreadyPhrases = textPhrases('alreadyLikedPhrases', ['Лайк уже был!', 'Лайк уже был', 'Already liked', 'Like already sent']);
       if (outcome.phase === 'already' || lastAlreadyToastTs > Date.now() - 8500 || visiblePhrase(alreadyPhrases)) {
+        state.handledIds.add(target.id);
         markLiked(target.id, 'already');
         state.phase = 'already';
         state.lastEvent = I18N.t('event_already');
@@ -1056,7 +1093,7 @@
 
       const targets = findLikeTargets();
       if (targets.length === 0) {
-        const mounted = findLikeTargets(undefined, true);
+        const mounted = findLikeTargets(true);
         const nearest = nearestTarget(mounted);
         if (nearest && await revealTarget(nearest, myGen)) continue;
         const progressed = await advanceFeed(stuck >= 3);
@@ -1121,6 +1158,9 @@
 
   async function runEngine() {
     cancelSleeps();
+    // Start/resume is a fresh pass. Do not let a request from an invalidated
+    // generation keep its card hidden in the new scan.
+    cancelAllAttempts();
     const myGen = ++state.gen;
     state.running = true;
     state.paused = false;
@@ -1128,6 +1168,7 @@
     state.lastError = null;
     state.lastEvent = null;
     state.dryRunSeen.clear();
+    state.handledIds.clear();
     state.counters.session = 0;
     state.startedAt = Date.now();
     state.statusText = I18N.t('status_starting');

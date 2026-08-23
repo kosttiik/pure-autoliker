@@ -141,6 +141,7 @@
 
   <!-- POPUP MOCKUP (running) -->
   <div class="mock-wrap reveal" data-reveal-delay="200">
+    <div class="mock-floaty">
     <div class="landing-popup">
       <header class="topbar">
         <div class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20"><path d="M12 21S3.5 16 3.5 9.5A4.5 4.5 0 0 1 12 7a4.5 4.5 0 0 1 8.5 2.5C20.5 16 12 21 12 21Z" fill="currentColor"/></svg></div>
@@ -149,11 +150,12 @@
       </header>
       <section class="summary"><div class="counter"><strong>0</strong><span data-i18n="popup_session">сессия</span></div><div class="counter"><strong>0</strong><span data-i18n="popup_today">сегодня</span></div><div class="counter"><strong>0</strong><span data-i18n="popup_total">всего</span></div></section>
       <div class="meta"><span class="tag"><i></i><b data-i18n="popup_city">Москва</b></span><span class="tag"><i class="accent"></i><b>—</b><span data-i18n="popup_hour">/час</span></span></div>
-      <div class="event" data-i18n="event_confirmed_landing">Лайк подтверждён</div>
+      <div class="feedback-layer"><div class="event" data-phase="confirmed" data-i18n="event_confirmed_landing">Лайк подтверждён</div></div>
       <section class="actions"><button class="button primary" type="button"><span>▶</span><span data-i18n="popup_start">Старт</span></button><button class="button secondary" type="button"><span>■</span><span data-i18n="popup_stop">Стоп</span></button></section>
       <section class="panel"><div class="panel-title"><span class="eyebrow" data-i18n="popup_location">Локация</span><span class="rule"></span></div><label class="field"><span data-i18n="location_field_landing">Локация ленты</span><select><option data-i18n="popup_city_full">Москва</option></select></label><div class="switch-row"><span data-i18n="autofilter_landing">Авто-выставлять фильтр</span><span class="switch on"><i></i></span></div></section>
       <section class="panel"><div class="panel-title"><span class="eyebrow" data-i18n="popup_speed">Темп</span><span class="rule"></span></div><div class="presets"><span class="preset"><b data-i18n="popup_calm">Спокойно</b><small data-i18n="popup_calm_s">1,5–3 с</small></span><span class="preset"><b data-i18n="popup_normal">Обычно</b><small data-i18n="popup_normal_s">0,8–1,2 с</small></span><span class="preset"><b data-i18n="popup_turbo">Турбо</b><small data-i18n="popup_turbo_s">0,35–0,7 с</small></span></div><div class="advanced"><span data-i18n="advanced_landing">Точная настройка</span><span>⌄</span></div><div class="switch-row"><span data-i18n-html="instant_landing">Без паузы между лайками <small>прокрутка остаётся плавной</small></span><span class="switch on"><i></i></span></div><div class="switch-row"><span data-i18n="dryrun_landing">Проверка без кликов</span><span class="switch"><i></i></span></div></section>
       <footer class="footer-actions"><span data-i18n="copy_diag_landing">Скопировать диагностику</span><span data-version>v3.0.0</span></footer>
+    </div>
     </div>
   </div>
 </section>
@@ -205,10 +207,12 @@
     </div>
   </div>
   <div class="mock-wrap reveal" data-reveal-delay="120">
+    <div class="mock-floaty mock-floaty-slow">
     <div class="landing-popup landing-popup-mini">
       <header class="topbar"><div class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20"><path d="M12 21S3.5 16 3.5 9.5A4.5 4.5 0 0 1 12 7a4.5 4.5 0 0 1 8.5 2.5C20.5 16 12 21 12 21Z" fill="currentColor"/></svg></div><div class="brand-copy"><h3>Pure Auto-Liker</h3><p data-i18n="popup_subtitle">умные автолайки</p></div><div class="status"><span class="dot"></span><span data-i18n="popup_paused">Пауза</span></div></header>
-      <div class="event" data-i18n="event_paused_landing">Лента перекрыта — пауза</div>
+      <div class="feedback-layer"><div class="event" data-phase="waiting_overlay" data-i18n="event_paused_landing">Лента перекрыта — пауза</div></div>
       <section class="panel"><div class="panel-title"><span class="eyebrow" data-i18n="popup_location">Локация</span><span class="rule"></span></div><div class="switch-row"><span data-i18n="dryrun_landing">Проверка без кликов</span><span class="switch"><i></i></span></div><div class="switch-row"><span data-i18n="autofilter_landing">Авто-выставлять фильтр</span><span class="switch"><i></i></span></div></section>
+    </div>
     </div>
   </div>
 </section>

@@ -25,9 +25,11 @@
       <span class="tag" id="modeChip" hidden><span class="tag-dot"></span><b id="cMode"></b></span>
       <span class="tag" id="rateChip" hidden><span class="tag-dot accent"></span><b id="cRate"></b><span data-i18n="rate_suffix">/hour</span></span>
     </div>
-    <div class="event" id="lastEvent" hidden aria-live="polite"></div>
-    <div class="banner error" id="err" hidden></div>
-    <div class="banner note" id="filterNote" hidden></div>
+    <div class="feedback-layer" aria-live="polite">
+      <div class="event" id="lastEvent" hidden></div>
+      <div class="banner error" id="err" hidden></div>
+      <div class="banner note" id="filterNote" hidden></div>
+    </div>
 
     <section class="actions" aria-label="Controls">
       <button id="startBtn" class="button primary" type="button"><span class="button-icon">▶</span><span data-i18n="btn_start">Start</span></button>

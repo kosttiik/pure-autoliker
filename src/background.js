@@ -9,7 +9,62 @@
   const armed = new Map();
   const requests = new Map();
   const sessionStore = chrome.storage.session || null;
-  let run = { tabId: null, phase: 'stopped', runId: 0, startedAt: null, lastError: null };
+  let run = { tabId: null, phase: 'stopped', runId: 0, startedAt: null, lastError: null, lastStatus: null };
+
+  function numberOrZero(value) {
+    const n = Number(value);
+    return Number.isFinite(n) && n >= 0 ? n : 0;
+  }
+
+  // Keep the last content snapshot in the service worker. Popup instances are
+  // short-lived, and the content script can disappear as soon as Stop detaches
+  // the debugger; the completed totals must still be rendered afterwards.
+  function rememberStatus(status) {
+    if (!status || typeof status !== 'object') return;
+    const previous = run.lastStatus || {};
+    run.lastStatus = {
+      session: numberOrZero(status.session),
+      today: numberOrZero(status.today),
+      total: numberOrZero(status.total),
+      startedAt: status.startedAt || previous.startedAt || null,
+      statusText: status.statusText || previous.statusText || 'stopped',
+      currentMode: status.currentMode || null,
+      filterNote: status.filterNote || previous.filterNote || null,
+      lastError: status.lastError || null,
+      lastHttpStatus: numberOrZero(status.lastHttpStatus),
+      lastEvent: status.lastEvent || previous.lastEvent || null,
+      onFeed: status.onFeed == null ? !!previous.onFeed : !!status.onFeed,
+      attempt: status.attempt || null,
+      pending: numberOrZero(status.pending),
+      phase: status.phase || previous.phase || 'stopped'
+    };
+  }
+
+  function stoppedStatus() {
+    const saved = run.lastStatus || {};
+    return Object.assign({
+      ok: true,
+      runTabId: null,
+      running: false,
+      paused: run.phase === 'paused',
+      phase: run.phase || 'stopped',
+      statusText: 'stopped',
+      session: 0,
+      today: 0,
+      total: 0,
+      lastEvent: null,
+      lastHttpStatus: 0,
+      lastError: run.lastError || null
+    }, saved, {
+      ok: true,
+      runTabId: null,
+      running: false,
+      paused: run.phase === 'paused',
+      phase: run.phase || 'stopped',
+      statusText: saved.statusText || 'stopped',
+      lastError: run.lastError || saved.lastError || null
+    });
+  }
 
   function persistRun() {
     if (!sessionStore) return;
@@ -174,10 +229,11 @@
     const tab = await findRunTab(preferredTabId);
     if (!tab) return { ok: false, error: 'open_feed' };
     if (run.tabId != null && run.tabId !== tab.id) {
-      await sendTab(run.tabId, { cmd: 'stop' });
+      const oldStatus = await sendTab(run.tabId, { cmd: 'stop' });
+      rememberStatus(oldStatus);
       await detach(run.tabId);
     }
-    run = { tabId: tab.id, phase: 'running', runId: run.runId + 1, startedAt: Date.now(), lastError: null };
+    run = { tabId: tab.id, phase: 'running', runId: run.runId + 1, startedAt: Date.now(), lastError: null, lastStatus: run.lastStatus || null };
     persistRun();
     const status = await sendTab(tab.id, { cmd: 'start', cfg });
     if (!status) {
@@ -186,16 +242,31 @@
       persistRun();
       return { ok: false, error: 'content_unavailable' };
     }
+    rememberStatus(status);
+    persistRun();
     return Object.assign({ ok: true, runTabId: tab.id }, status);
   }
 
   async function stopRun() {
     const tabId = run.tabId;
-    run = { tabId: null, phase: 'stopped', runId: run.runId + 1, startedAt: null, lastError: null };
+    const finalStatus = tabId != null ? await sendTab(tabId, { cmd: 'stop' }) : null;
+    rememberStatus(finalStatus);
+    // Mark the detach as intentional so onDetach does not send a spurious
+    // debuggerLost message back into the content script after Stop.
+    if (tabId != null) {
+      run.phase = 'stopping';
+      await detach(tabId);
+    }
+    run = { tabId: null, phase: 'stopped', runId: run.runId + 1, startedAt: null, lastError: null, lastStatus: run.lastStatus || null };
     persistRun();
-    if (tabId != null) await sendTab(tabId, { cmd: 'stop' });
-    if (tabId != null) await detach(tabId);
-    return { ok: true, running: false, paused: false, statusText: 'stopped' };
+    return Object.assign(stoppedStatus(), finalStatus || {}, {
+      ok: true,
+      runTabId: null,
+      running: false,
+      paused: false,
+      phase: 'stopped',
+      statusText: (finalStatus && finalStatus.statusText) || (run.lastStatus && run.lastStatus.statusText) || 'stopped'
+    });
   }
 
   chrome.debugger.onEvent.addListener((source, method, params) => {
@@ -251,7 +322,7 @@
     armed.delete(tabId);
     requests.delete(tabId);
     if (run.tabId === tabId) {
-      run = { tabId: null, phase: 'stopped', runId: run.runId + 1, startedAt: null, lastError: 'tab_closed' };
+      run = { tabId: null, phase: 'stopped', runId: run.runId + 1, startedAt: null, lastError: 'tab_closed', lastStatus: run.lastStatus || null };
       persistRun();
     }
   });
@@ -268,7 +339,11 @@
       return true;
     }
     if (msg.cmd === 'run.status') {
-      sendTab(run.tabId, { cmd: 'getStatus' }).then((status) => sendResponse(Object.assign({ ok: true, runTabId: run.tabId, phase: run.phase, lastError: run.lastError }, status || { running: false, paused: run.phase === 'paused' })));
+      if (run.tabId == null) { sendResponse(stoppedStatus()); return true; }
+      sendTab(run.tabId, { cmd: 'getStatus' }).then((status) => {
+        if (status) { rememberStatus(status); persistRun(); }
+        sendResponse(Object.assign({ ok: true, runTabId: run.tabId, phase: run.phase, lastError: run.lastError }, status || run.lastStatus || { running: false, paused: run.phase === 'paused' }));
+      });
       return true;
     }
     if (msg.cmd === 'config.save') {

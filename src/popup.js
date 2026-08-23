@@ -193,6 +193,7 @@
 
     document.body.classList.toggle('is-running', !!st.running && !st.paused);
     document.body.classList.toggle('is-paused', !!st.paused);
+    document.body.dataset.phase = st.phase || (st.paused ? 'paused' : st.running ? 'running' : 'stopped');
 
     const err = $('err');
     if (st.lastError) { err.hidden = false; err.textContent = st.lastError; }

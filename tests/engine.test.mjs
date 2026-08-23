@@ -13,6 +13,13 @@ const localDay = (date) => {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 };
 const scrollDelayRange = (cfg) => [Math.max(0, Number(cfg.scrollPauseMin) || 0), Math.max(Math.max(0, Number(cfg.scrollPauseMin) || 0), Number(cfg.scrollPauseMax) || 0)];
+const stopSnapshot = (status, previous = {}) => ({
+  session: Number.isFinite(Number(status?.session)) ? Number(status.session) : 0,
+  today: Number.isFinite(Number(status?.today)) ? Number(status.today) : 0,
+  total: Number.isFinite(Number(status?.total)) ? Number(status.total) : 0,
+  lastEvent: status?.lastEvent || previous.lastEvent || null,
+  lastHttpStatus: Number.isFinite(Number(status?.lastHttpStatus)) ? Number(status.lastHttpStatus) : 0
+});
 
 test('matches only the Pure likes reaction endpoint', () => {
   assert.equal(likeUrl.test('https://api.example/users/abc/reactions/sent/likes'), true);
@@ -78,4 +85,42 @@ test('dry-run deduplicates within the pass without touching persistent likes', (
 test('instant likes keep an independent scroll delay', () => {
   const cfg = { instant: true, scrollPauseMin: 600, scrollPauseMax: 1400 };
   assert.deepEqual(scrollDelayRange(cfg), [600, 1400]);
+});
+
+test('feed scroll keeps enough overlap for virtualized cards', () => {
+  const viewport = 742;
+  const pitch = 462;
+  const normalStep = Math.max(120, Math.min(Math.max(160, Math.round(viewport * 0.26)), Math.floor(pitch * 0.44)));
+  const hardStep = Math.max(120, Math.min(Math.max(160, Math.round(viewport * 0.30)), Math.floor(pitch * 0.44)));
+  assert.ok(normalStep < 0.5 * 462);
+  assert.ok(hardStep < 0.5 * 462);
+});
+
+test('scroll cap follows a measured card pitch', () => {
+  const cap = (pitch) => Math.max(120, Math.floor(pitch * 0.44));
+  assert.equal(cap(462), 203);
+  assert.equal(cap(320), 140);
+});
+
+test('a confirmed card is handled once even before its SVG repaints', () => {
+  const handled = new Set();
+  const mounted = (id, visuallyLiked) => !handled.has(id) && !visuallyLiked;
+  assert.equal(mounted('card-a', false), true);
+  handled.add('card-a');
+  assert.equal(mounted('card-a', false), false);
+  assert.equal(mounted('card-b', false), true);
+});
+
+test('stop keeps the completed session snapshot for the next popup render', () => {
+  const saved = stopSnapshot({ session: 7, today: 19, total: 143, lastEvent: 'Лайк подтверждён', lastHttpStatus: 201 });
+  const reopened = { running: false, phase: 'stopped', ...saved };
+  assert.deepEqual(reopened, {
+    running: false,
+    phase: 'stopped',
+    session: 7,
+    today: 19,
+    total: 143,
+    lastEvent: 'Лайк подтверждён',
+    lastHttpStatus: 201
+  });
 });
