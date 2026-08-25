@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.0.1 — 2026-08-25
+
+- Reworked the popup into a fixed 420×600 live-session cockpit with a stable
+  status center, local wait timers, explicit engine phases, and event-driven
+  background status snapshots.
+- Added synchronized landing-page popup mockups with the live route animation,
+  confirmation wave, pause/retry states, and reduced-motion support.
+- Improved session recovery, Stop snapshots, diagnostics, Russian/English
+  status text, accessibility labels, and dependency-free coverage for status
+  metadata and popup reconnects.
+
 ## 3.0.0 — 2026-08-23
 
 - Confirm likes from Pure's `2xx` reaction response before changing counters or cache.

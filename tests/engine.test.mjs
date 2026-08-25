@@ -18,7 +18,31 @@ const stopSnapshot = (status, previous = {}) => ({
   today: Number.isFinite(Number(status?.today)) ? Number(status.today) : 0,
   total: Number.isFinite(Number(status?.total)) ? Number(status.total) : 0,
   lastEvent: status?.lastEvent || previous.lastEvent || null,
-  lastHttpStatus: Number.isFinite(Number(status?.lastHttpStatus)) ? Number(status.lastHttpStatus) : 0
+  lastHttpStatus: Number.isFinite(Number(status?.lastHttpStatus)) ? Number(status.lastHttpStatus) : 0,
+  phase: normalizePhase(status?.phase || previous.phase),
+  seq: Math.max(Number(previous.seq) || 0, Number(status?.seq) || 0),
+  updatedAt: status?.updatedAt || previous.updatedAt || null,
+  phaseStartedAt: status?.phaseStartedAt || previous.phaseStartedAt || null,
+  nextActionAt: status?.nextActionAt == null ? null : Number(status.nextActionAt),
+  lastEventAt: status?.lastEventAt || previous.lastEventAt || null,
+  waitKind: status?.waitKind || null
+});
+const SESSION_PHASES = new Set([
+  'stopped', 'starting', 'setting_location', 'searching', 'scrolling', 'waiting_pace',
+  'waiting_long', 'waiting_overlay', 'clicking', 'request_pending', 'confirmed',
+  'already', 'retry_wait', 'dry_run', 'cap_reached', 'paused'
+]);
+const normalizePhase = (phase) => SESSION_PHASES.has(phase) ? phase : 'stopped';
+const withStatusMeta = (status, previous = {}, now = 1000) => ({
+  ...previous,
+  ...status,
+  phase: normalizePhase(status.phase || previous.phase),
+  seq: Math.max(Number(previous.seq) || 0, Number(status.seq) || 0),
+  updatedAt: now,
+  phaseStartedAt: Number(status.phaseStartedAt || previous.phaseStartedAt || now),
+  nextActionAt: status.nextActionAt == null ? null : Number(status.nextActionAt),
+  lastEventAt: status.lastEvent ? Number(status.lastEventAt || now) : (previous.lastEventAt || null),
+  waitKind: status.waitKind || null
 });
 
 test('matches only the Pure likes reaction endpoint', () => {
@@ -112,7 +136,7 @@ test('a confirmed card is handled once even before its SVG repaints', () => {
 });
 
 test('stop keeps the completed session snapshot for the next popup render', () => {
-  const saved = stopSnapshot({ session: 7, today: 19, total: 143, lastEvent: 'Лайк подтверждён', lastHttpStatus: 201 });
+  const saved = stopSnapshot({ session: 7, today: 19, total: 143, lastEvent: 'Лайк подтверждён', lastHttpStatus: 201, phase: 'stopped', seq: 18, updatedAt: 5000, phaseStartedAt: 4800, lastEventAt: 4700 });
   const reopened = { running: false, phase: 'stopped', ...saved };
   assert.deepEqual(reopened, {
     running: false,
@@ -121,6 +145,38 @@ test('stop keeps the completed session snapshot for the next popup render', () =
     today: 19,
     total: 143,
     lastEvent: 'Лайк подтверждён',
-    lastHttpStatus: 201
+    lastHttpStatus: 201,
+    seq: 18,
+    updatedAt: 5000,
+    phaseStartedAt: 4800,
+    nextActionAt: null,
+    lastEventAt: 4700,
+    waitKind: null
   });
+});
+
+test('session phases normalize unknown values to a stable stopped state', () => {
+  assert.equal(normalizePhase('request_pending'), 'request_pending');
+  assert.equal(normalizePhase('future_phase'), 'stopped');
+  assert.equal(normalizePhase(''), 'stopped');
+});
+
+test('status snapshots carry monotonic sequence and wait timestamps', () => {
+  const first = withStatusMeta({ seq: 4, phase: 'waiting_pace', phaseStartedAt: 1200, nextActionAt: 2200, waitKind: 'pace' }, {}, 1300);
+  const stale = withStatusMeta({ seq: 3, phase: 'searching' }, first, 1400);
+  assert.equal(first.seq, 4);
+  assert.equal(first.nextActionAt - first.phaseStartedAt, 1000);
+  assert.equal(first.waitKind, 'pace');
+  assert.equal(stale.seq, 4);
+  assert.equal(stale.phase, 'searching');
+  assert.equal(stale.updatedAt, 1400);
+});
+
+test('popup reconnect starts from the latest cached status', () => {
+  const cached = withStatusMeta({ seq: 9, phase: 'confirmed', session: 8, lastEvent: 'Like confirmed', lastEventAt: 4100 }, {}, 4200);
+  const reconnected = withStatusMeta({}, cached, 5000);
+  assert.equal(reconnected.seq, 9);
+  assert.equal(reconnected.session, 8);
+  assert.equal(reconnected.lastEvent, 'Like confirmed');
+  assert.equal(reconnected.lastEventAt, 4100);
 });

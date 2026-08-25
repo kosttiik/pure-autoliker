@@ -26,7 +26,19 @@
     scrollPacingConfigured: true
   };
 
-  const state = {
+  const STATUS_KEYS = new Set([
+    'running', 'paused', 'statusText', 'currentMode', 'phase', 'attempt',
+    'lastEvent', 'lastError', 'filterNote', 'lastLike', 'startedAt'
+  ]);
+  let statusSeq = 0;
+  let statusPublishTimer = null;
+  let lastPublishedStatus = '';
+  let phaseStartedAt = Date.now();
+  let nextActionAt = null;
+  let waitKind = null;
+  let lastEventAt = null;
+
+  const state = new Proxy({
     running: false,
     paused: false,
     gen: 0,                    // run generation: a new Start invalidates any older loop
@@ -45,7 +57,46 @@
     startedAt: null,
     filterNote: null,          // {ok, text} — outcome of the location filter attempt
     lastError: null
-  };
+  }, {
+    set(target, key, value) {
+      const changed = target[key] !== value;
+      target[key] = value;
+      if (changed && key === 'phase') phaseStartedAt = Date.now();
+      if (key === 'lastEvent') {
+        lastEventAt = value ? Date.now() : null;
+        if (!changed && value) queueStatusPublish();
+      }
+      if (changed && STATUS_KEYS.has(key)) queueStatusPublish();
+      return true;
+    }
+  });
+
+  function queueStatusPublish(immediate) {
+    if (immediate) {
+      if (statusPublishTimer) { clearTimeout(statusPublishTimer); statusPublishTimer = null; }
+      publishStatus();
+      return;
+    }
+    if (statusPublishTimer) return;
+    statusPublishTimer = setTimeout(() => {
+      statusPublishTimer = null;
+      publishStatus();
+    }, 45);
+  }
+
+  function setWait(ms, kind) {
+    const duration = Math.max(0, Number(ms) || 0);
+    waitKind = kind || null;
+    nextActionAt = duration > 0 ? Date.now() + duration : null;
+    queueStatusPublish(true);
+  }
+
+  function clearWait() {
+    if (nextActionAt == null && waitKind == null) return;
+    nextActionAt = null;
+    waitKind = null;
+    queueStatusPublish(true);
+  }
 
   function todayStr() {
     const d = new Date();
@@ -255,6 +306,7 @@
     state.phase = 'paused';
     state.statusText = I18N.t('status_pause_prefix') + reason;
     state.lastEvent = reason;
+    clearWait();
     cancelSleeps();
     console.warn(LOG, 'auto-pause:', reason);
   }
@@ -421,6 +473,8 @@
     const started = Date.now();
     let lastReason = 'unknown';
     state.phase = 'waiting_overlay';
+    state.statusText = I18N.t('status_overlay');
+    setWait(timeoutMs, 'overlay');
     while (engineAlive(myGen) && Date.now() - started < timeoutMs) {
       if (!target.btn || !target.btn.isConnected) {
         const fresh = findLikeTargets(true).find((item) => item.id === target.id);
@@ -433,7 +487,7 @@
       if (gate.ok) {
         await sleep(90);
         const stable = interactionGate(target);
-        if (stable.ok) { state.phase = 'clicking'; return stable; }
+        if (stable.ok) { clearWait(); state.phase = 'clicking'; return stable; }
         lastReason = stable.reason;
       } else {
         lastReason = gate.reason;
@@ -444,6 +498,7 @@
       await sleep(70);
     }
     console.warn(LOG, 'interaction gate blocked:', lastReason);
+    clearWait();
     return { ok: false, reason: lastReason };
   }
 
@@ -726,6 +781,7 @@
       state.filterNote = { ok: true, text: I18N.t('note_location', { label }) };
       return true;
     }
+    state.phase = 'setting_location';
     state.statusText = I18N.t('status_set_location', { label });
     if (!(await openChipMenu(chip, 'location'))) {
       state.filterNote = { ok: false, text: I18N.t('note_nopopup') };
@@ -767,6 +823,7 @@
   async function applyFilters() {
     state.filterNote = null;
     if (!state.cfg.autoFilters) return true;
+    state.phase = 'setting_location';
     try {
       let want = state.cfg.distance;
       if (want === 'custom') want = (state.cfg.customCity || '').trim();
@@ -852,8 +909,10 @@
   const MAX_PENDING_REQUESTS = 2;
   function watchPendingAttempt(attemptId, target, result, myGen) {
     state.pending.set(attemptId, { id: target.id, startedAt: Date.now() });
+    queueStatusPublish(true);
     result.then((outcome) => {
       state.pending.delete(attemptId);
+      queueStatusPublish(true);
       // A Stop or a newer Start invalidates this watcher. Its late network
       // response must not mutate the next run's counters or dedupe set.
       if (state.gen !== myGen || !state.running || state.paused) return;
@@ -862,6 +921,7 @@
         markLiked(target.id, 'confirmed');
         bumpCounters();
         state.phase = 'confirmed';
+        state.statusText = I18N.t('status_confirmed');
         state.lastEvent = I18N.t('event_confirmed');
         console.log(LOG, 'confirmed id=', target.id, 'status=', outcome.status);
         return;
@@ -871,6 +931,7 @@
         state.handledIds.add(target.id);
         markLiked(target.id, 'already');
         state.phase = 'already';
+        state.statusText = I18N.t('status_already');
         state.lastEvent = I18N.t('event_already');
         return;
       }
@@ -886,6 +947,7 @@
       state.lastError = reason;
     }).catch(() => {
       state.pending.delete(attemptId);
+      queueStatusPublish(true);
       if (state.gen === myGen && state.running && !state.paused) {
         state.lastError = I18N.t('err_unconfirmed');
         autoPause(state.lastError);
@@ -899,7 +961,9 @@
       state.lastLike = Object.assign({ ts: Date.now() }, msg);
       if (msg.phase === 'request_pending') {
         state.phase = 'request_pending';
+        state.statusText = I18N.t('status_confirming');
         state.lastEvent = I18N.t('event_request_pending');
+        clearWait();
       }
       finishAttempt(msg);
       return;
@@ -930,6 +994,8 @@
     if (state.cfg.dryRun) {
       state.dryRunSeen.add(target.id);
       highlight(target.root, target.btn);
+      state.phase = 'dry_run';
+      state.statusText = I18N.t('status_dryrun');
       state.lastEvent = I18N.t('event_dry_run');
       console.log(LOG, '[DRY-RUN] heart id=', target.id, heartDiag(target.btn));
       return true;
@@ -940,6 +1006,8 @@
     // attempt and let Pure return either 2xx or an explicit already-liked
     // outcome instead of silently skipping it.
     if (isLikedHeart(target.btn) || !isLikeButton(target.btn)) {
+      state.phase = 'already';
+      state.statusText = I18N.t('status_already');
       state.lastEvent = I18N.t('event_already');
       return true;
     }
@@ -949,8 +1017,11 @@
       if (!engineAlive(myGen)) return false;
       if (attemptNo > 0) {
         state.phase = 'retry_wait';
+        state.statusText = I18N.t('status_retrying');
         state.lastEvent = I18N.t('event_retry');
+        setWait(2000, 'retry');
         await sleep(2000);
+        clearWait();
         if (!engineAlive(myGen)) return false;
         const fresh = findLikeTargets().find((item) => item.id === target.id);
         if (!fresh) {
@@ -1023,6 +1094,7 @@
         markLiked(target.id, 'confirmed');
         bumpCounters();
         state.phase = 'confirmed';
+        state.statusText = I18N.t('status_confirmed');
         state.lastEvent = I18N.t('event_confirmed');
         console.log(LOG, 'confirmed id=', target.id, 'status=', outcome.status);
         return true;
@@ -1032,6 +1104,7 @@
         state.handledIds.add(target.id);
         markLiked(target.id, 'already');
         state.phase = 'already';
+        state.statusText = I18N.t('status_already');
         state.lastEvent = I18N.t('event_already');
         return true;
       }
@@ -1058,6 +1131,7 @@
     state.counters.total++;
     persistCounters();
     updateBadge();
+    queueStatusPublish(true);
   }
 
   function capReached() {
@@ -1078,18 +1152,21 @@
     state.currentMode = modeLabel();
 
     // Let the feed load, especially right after a filter change.
+    state.phase = 'searching';
     state.statusText = I18N.t('status_search');
     for (let i = 0; i < 12 && engineAlive(myGen); i++) {
       if (findLikeTargets().length > 0) break;
+      setWait(400, 'search');
       await sleep(400);
     }
+    clearWait();
     console.log(LOG, 'pass started |', feedDiag());
 
     let stuck = 0;
     const STUCK_LIMIT = 60;
     while (engineAlive(myGen)) {
       if (captchaVisible()) { autoPause(I18N.t('err_captcha')); break; }
-      if (capReached()) { state.statusText = I18N.t('status_cap'); state.running = false; break; }
+      if (capReached()) { state.phase = 'cap_reached'; state.statusText = I18N.t('status_cap'); state.running = false; clearWait(); break; }
 
       const targets = findLikeTargets();
       if (targets.length === 0) {
@@ -1104,15 +1181,22 @@
           // the next batch before the next wheel event.
           const sMin = Math.max(0, Number(state.cfg.scrollPauseMin) || 0);
           const sMax = Math.max(sMin, Number(state.cfg.scrollPauseMax) || sMin);
+          state.phase = 'scrolling';
           state.statusText = I18N.t('status_scroll');
-          await sleep(rand(sMin, sMax));
+          const scrollDelay = rand(sMin, sMax);
+          setWait(scrollDelay, 'scroll');
+          await sleep(scrollDelay);
+          clearWait();
           continue;
         }
         // No progress: keep rescanning on a short interval — this also picks up
         // the user's manual scrolling and late lazy loads.
         stuck++;
+        state.phase = 'searching';
         state.statusText = I18N.t('status_search_new');
+        setWait(1000, 'search');
         await sleep(1000);
+        clearWait();
         if (stuck >= STUCK_LIMIT) {
           console.log(LOG, 'feed not growing for ~1min, re-entering |', feedDiag());
           break; // runEngine re-enters; the engine keeps running
@@ -1122,6 +1206,7 @@
       stuck = 0;
 
       const t = targets[0];
+      state.phase = 'clicking';
       state.statusText = I18N.t('status_like');
       try {
         await likeOne(t, myGen);
@@ -1142,15 +1227,20 @@
         if (state.cfg.longPauseEvery > 0 && state.counters.session > 0 &&
             state.counters.session % state.cfg.longPauseEvery === 0) {
           delay = rand(state.cfg.longPauseMinMs, state.cfg.longPauseMaxMs);
+          state.phase = 'waiting_long';
           state.statusText = I18N.t('status_longpause');
           console.log(LOG, 'long pause', Math.round(delay / 1000), 's');
         } else {
+          state.phase = 'waiting_pace';
+          state.statusText = I18N.t('status_waiting');
           console.log(LOG, 'pause', Math.round(delay), 'ms (min=', minD, 'max=', maxD, ')');
         }
       } else {
         console.log(LOG, 'instant pace');
       }
+      if (delay > 0) setWait(delay, state.phase === 'waiting_long' ? 'long' : 'pace');
       await sleep(delay);
+      clearWait();
     }
   }
 
@@ -1164,7 +1254,7 @@
     const myGen = ++state.gen;
     state.running = true;
     state.paused = false;
-    state.phase = 'running';
+    state.phase = 'starting';
     state.lastError = null;
     state.lastEvent = null;
     state.dryRunSeen.clear();
@@ -1195,7 +1285,10 @@
       if (state.counters.session === before) {
         idleCycles++;
         console.log(LOG, 'pass with no new likes, re-entering, idle=', idleCycles);
+        state.phase = 'searching';
+        setWait(1000, 'search');
         await sleep(1000);
+        clearWait();
       } else {
         idleCycles = 0;
       }
@@ -1203,8 +1296,10 @@
 
     if (state.gen === myGen) {   // only the latest run may clean up shared state
       state.running = false;
-      state.phase = state.paused ? 'paused' : 'stopped';
+      if (state.paused) state.phase = 'paused';
+      else if (state.phase !== 'cap_reached') state.phase = 'stopped';
       state.currentMode = null;
+      clearWait();
       detachDebugger();
       updateBadge();
       console.log(LOG, 'engine stopped. Session total:', state.counters.session);
@@ -1258,6 +1353,12 @@
 
   function statusPayload() {
     return {
+      seq: statusSeq,
+      updatedAt: Date.now(),
+      phaseStartedAt,
+      nextActionAt,
+      lastEventAt,
+      waitKind,
       running: state.running,
       paused: state.paused,
       statusText: state.statusText,
@@ -1275,6 +1376,18 @@
       lastEvent: state.lastEvent,
       onFeed: !!document.querySelector(SEL.feedListSelector)
     };
+  }
+
+  function publishStatus() {
+    const snapshot = statusPayload();
+    const signature = JSON.stringify(snapshot, (key, value) => (key === 'updatedAt' || key === 'seq') ? undefined : value);
+    if (signature === lastPublishedStatus) return;
+    lastPublishedStatus = signature;
+    snapshot.seq = ++statusSeq;
+    snapshot.updatedAt = Date.now();
+    try {
+      chrome.runtime.sendMessage({ cmd: 'status.update', snapshot }, () => void chrome.runtime.lastError);
+    } catch (e) {}
   }
 
   function cancelAllAttempts() {
@@ -1305,6 +1418,7 @@
       state.running = false; state.paused = false;
       state.phase = 'stopped';
       state.statusText = I18N.t('status_stopped'); state.currentMode = null;
+      clearWait();
       cancelSleeps();
       cancelAllAttempts();
       detachDebugger();
@@ -1327,7 +1441,7 @@
     }
   });
 
-  loadCfg();
+  loadCfg().then(() => publishStatus());
   startToastObserver();
   console.log(LOG, 'content script loaded on', location.href);
 })();

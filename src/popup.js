@@ -1,22 +1,18 @@
-/* Pure Auto-Liker — popup: settings, speed presets, start/stop, status polling. */
+/* Pure Auto-Liker — live session cockpit, settings and status stream. */
 (function () {
   const I = window.__PURE_I18N;
 
-  // English is the default markup language; translations are applied only from
-  // the dictionary, so unknown keys keep the markup text.
   function applyI18n() {
     document.documentElement.lang = I.lang;
     document.querySelectorAll('[data-i18n]').forEach((el) => { el.textContent = I.t(el.dataset.i18n); });
     document.querySelectorAll('[data-i18n-html]').forEach((el) => { el.innerHTML = I.t(el.dataset.i18nHtml); });
     document.querySelectorAll('[data-i18n-ph]').forEach((el) => { el.placeholder = I.t(el.dataset.i18nPh); });
     document.querySelectorAll('[data-i18n-label]').forEach((el) => { el.label = I.t(el.dataset.i18nLabel); });
-    // City options display the same label the site uses.
     document.querySelectorAll('[data-i18n-loc]').forEach((el) => { el.textContent = I.locationLabel(el.dataset.i18nLoc); });
+    document.querySelectorAll('[data-i18n-aria]').forEach((el) => { el.setAttribute('aria-label', I.t(el.dataset.i18nAria)); });
   }
   applyI18n();
 
-  // cfg.distance from v2.0 stored raw Russian site labels — map them to the
-  // neutral keys introduced with i18n.
   const LEGACY_DISTANCE = {
     'Рядом': 'dist_near', 'Соседи': 'dist_neighbors', 'Неподалёку': 'dist_notfar',
     'На горизонте': 'dist_horizon', 'Далеко, но близко': 'dist_far', 'Вся вселенная': 'dist_universe',
@@ -24,22 +20,27 @@
     'Нью-Йорк': 'city_ny', 'Париж': 'city_paris', 'Лос-Анджелес': 'city_la',
     'Берлин': 'city_berlin', 'Дубай': 'city_dubai', 'Стамбул': 'city_istanbul', 'Сингапур': 'city_singapore'
   };
-
   const DEFAULTS = {
     minDelay: 800, maxDelay: 1200, longPauseEvery: 40,
     distance: 'keep', customCity: '', autoFilters: true, dryRun: false, dailyCap: 0,
     scrollPauseMin: 600, scrollPauseMax: 1400, instant: true, pacingSchemaVersion: 3, scrollPacingConfigured: true
   };
-
-  // A preset is highlighted only when ALL of its values match the form.
   const PRESETS = {
-    calm:   { minDelay: 1500, maxDelay: 3000, longPauseEvery: 25, scrollPauseMin: 900, scrollPauseMax: 2000 },
-    normal: { minDelay: 800,  maxDelay: 1200, longPauseEvery: 40, scrollPauseMin: 600, scrollPauseMax: 1400 },
-    turbo:  { minDelay: 350,  maxDelay: 700, longPauseEvery: 60, scrollPauseMin: 300, scrollPauseMax: 800 }
+    calm: { minDelay: 1500, maxDelay: 3000, longPauseEvery: 25, scrollPauseMin: 900, scrollPauseMax: 2000 },
+    normal: { minDelay: 800, maxDelay: 1200, longPauseEvery: 40, scrollPauseMin: 600, scrollPauseMax: 1400 },
+    turbo: { minDelay: 350, maxDelay: 700, longPauseEvery: 60, scrollPauseMin: 300, scrollPauseMax: 800 }
   };
-
   const $ = (id) => document.getElementById(id);
   const numFields = ['minDelay', 'maxDelay', 'longPauseEvery', 'dailyCap', 'scrollPauseMin', 'scrollPauseMax'];
+  const PHASES = new Set([
+    'stopped', 'starting', 'setting_location', 'searching', 'scrolling', 'waiting_pace',
+    'waiting_long', 'waiting_overlay', 'clicking', 'request_pending', 'confirmed',
+    'already', 'retry_wait', 'dry_run', 'cap_reached', 'paused', 'no_feed'
+  ]);
+  let lastSnapshot = null;
+  let statusPort = null;
+  let reconnectTimer = null;
+  let toastTimer = null;
 
   function readForm() {
     const number = (id, fallback) => {
@@ -80,53 +81,30 @@
     syncPresetHighlight();
   }
 
-  function syncCustomCityRow() {
-    $('customCityRow').hidden = $('distance').value !== 'custom';
-  }
+  function syncCustomCityRow() { $('customCityRow').hidden = $('distance').value !== 'custom'; }
 
   function syncPresetHighlight() {
     const cfg = readForm();
     let active = null;
     if (!cfg.instant) {
       for (const name in PRESETS) {
-        const p = PRESETS[name];
-        if (Object.keys(p).every((k) => +cfg[k] === p[k])) { active = name; break; }
+        const preset = PRESETS[name];
+        if (Object.keys(preset).every((key) => +cfg[key] === preset[key])) { active = name; break; }
       }
     }
-    document.querySelectorAll('.preset').forEach((b) => {
-      b.classList.toggle('active', b.dataset.preset === active);
-    });
+    document.querySelectorAll('.preset').forEach((button) => button.classList.toggle('active', button.dataset.preset === active));
   }
 
-  let toastTimer = null;
-  function showToast() {
-    const t = $('toast');
-    t.textContent = I.t('toast_saved');
-    t.classList.add('show');
+  function showToast(text) {
+    const toast = $('toast');
+    toast.textContent = text || I.t('toast_saved');
+    toast.classList.add('show');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => t.classList.remove('show'), 1400);
-  }
-
-  function showToastText(text) {
-    const t = $('toast');
-    if (text) t.textContent = text;
-    t.classList.add('show');
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => t.classList.remove('show'), 1400);
-  }
-
-  function saveCfg() {
-    const cfg = readForm();
-    chrome.storage.local.set({ cfg });
-    sendToTab({ cmd: 'saveCfg', cfg });
-    syncPresetHighlight();
-    showToast();
+    toastTimer = setTimeout(() => toast.classList.remove('show'), 1400);
   }
 
   function getActiveTab() {
-    return new Promise((resolve) => {
-      chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => resolve(tabs && tabs[0]));
-    });
+    return new Promise((resolve) => chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => resolve(tabs && tabs[0])));
   }
 
   async function sendToTab(msg) {
@@ -138,117 +116,208 @@
     else if (msg.cmd === 'getStatus') payload = { cmd: 'run.status' };
     else if (msg.cmd === 'saveCfg') payload = { cmd: 'config.save', cfg: msg.cfg };
     return new Promise((resolve) => {
-      chrome.runtime.sendMessage(payload, (resp) => {
-        if (chrome.runtime.lastError) { renderNoTab(); resolve(null); return; }
-        resolve(resp || null);
+      chrome.runtime.sendMessage(payload, (response) => {
+        if (chrome.runtime.lastError) { if (msg.cmd === 'getStatus') renderNoFeed(); resolve(null); return; }
+        resolve(response || null);
       });
     });
   }
 
-  function renderNoTab() {
-    $('dot').className = 'dot';
-    $('statusText').textContent = I.t('open_feed');
+  function saveCfg() {
+    const cfg = readForm();
+    chrome.storage.local.set({ cfg });
+    sendToTab({ cmd: 'saveCfg', cfg });
+    syncPresetHighlight();
+    showToast();
   }
 
-  function setNum(id, val) {
-    const el = $(id);
-    const next = String(val);
-    if (el.textContent === next) return;
-    el.textContent = next;
-    el.classList.remove('bump');
-    void el.offsetWidth; // restart the animation
-    el.classList.add('bump');
+  function setNum(id, value) {
+    const element = $(id);
+    const next = String(value);
+    if (element.textContent === next) return;
+    element.textContent = next;
+    element.classList.remove('bump');
+    void element.offsetWidth;
+    element.classList.add('bump');
+  }
+
+  function text(id, value) {
+    const element = $(id);
+    if (element && element.textContent !== String(value)) element.textContent = value;
+  }
+
+  function routeForPhase(phase) {
+    if (['searching', 'setting_location', 'starting'].includes(phase)) return 'search';
+    if (phase === 'scrolling') return 'scroll';
+    if (['clicking', 'waiting_overlay', 'retry_wait', 'dry_run'].includes(phase)) return 'like';
+    if (['request_pending', 'confirmed', 'already'].includes(phase)) return 'confirm';
+    if (['waiting_pace', 'waiting_long'].includes(phase)) return 'confirm';
+    return null;
+  }
+
+  function normalizePhase(phase, fallback) {
+    return PHASES.has(phase) ? phase : (fallback || 'stopped');
+  }
+
+  function formatDuration(ms) {
+    const seconds = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
+    const h = Math.floor(seconds / 3600);
+    const m = Math.floor((seconds % 3600) / 60);
+    const s = seconds % 60;
+    if (h) return h + ':' + String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+    return String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+  }
+
+  function formatWait(ms) {
+    const seconds = Math.max(0, Math.ceil((Number(ms) || 0) / 1000));
+    if (seconds >= 60) return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+    return seconds + 's';
+  }
+
+  function renderRoute(phase) {
+    const active = routeForPhase(phase);
+    const order = ['search', 'scroll', 'like', 'confirm'];
+    const activeIndex = active ? order.indexOf(active) : -1;
+    document.querySelectorAll('.route-step').forEach((step) => {
+      const index = order.indexOf(step.dataset.step);
+      step.classList.toggle('active', index === activeIndex);
+      step.classList.toggle('done', activeIndex >= 0 && index < activeIndex);
+    });
+  }
+
+  function renderProgress(st, now) {
+    const start = Number(st.phaseStartedAt) || 0;
+    const end = Number(st.nextActionAt) || 0;
+    const waiting = end > now && start > 0;
+    let progress = 0;
+    if (waiting) {
+      const total = Math.max(1, end - start);
+      progress = Math.min(1, Math.max(0, (now - start) / total));
+      text('progressText', formatWait(end - now));
+    } else if (st.running && !st.paused) {
+      progress = .25;
+      text('progressText', I.t('progress_active'));
+    } else {
+      progress = st.phase === 'confirmed' || st.phase === 'already' ? 1 : 0;
+      text('progressText', st.paused ? I.t('progress_paused') : I.t('progress_idle'));
+    }
+    $('progressBar').style.setProperty('--progress', progress.toFixed(3));
+  }
+
+  function renderLiveClock(now) {
+    if (!lastSnapshot) return;
+    const st = lastSnapshot;
+    if (st.nextActionAt && st.nextActionAt > now) text('statusClock', formatWait(st.nextActionAt - now));
+    else if (st.startedAt && (st.running || st.paused)) text('statusClock', formatDuration(now - st.startedAt));
+    else text('statusClock', '—');
+    renderProgress(st, now);
+  }
+
+  function phaseDetail(st) {
+    if (st.lastError) return I.t('status_detail_error');
+    if (st.filterNote && st.filterNote.text && (!st.lastEvent || ['setting_location', 'starting'].includes(st.phase))) return st.filterNote.text;
+    if (st.pending) return I.t('status_detail_pending', { count: st.pending });
+    if (st.paused) return I.t('status_detail_paused');
+    if (!st.running && st.phase === 'cap_reached') return I.t('status_detail_cap');
+    if (!st.running && st.phase === 'stopped') return I.t('status_detail_idle');
+    return st.currentMode ? I.t('status_detail_mode', { mode: st.currentMode }) : I.t('status_detail_active');
+  }
+
+  function renderNoFeed() {
+    if (lastSnapshot && (lastSnapshot.running || lastSnapshot.paused)) return;
+    render({ running: false, paused: false, phase: 'no_feed', statusText: I.t('open_feed'), statusDetail: I.t('status_detail_no_feed'), session: 0, today: 0, total: 0, seq: 0 });
   }
 
   function render(st) {
     if (!st) return;
-    const dot = $('dot');
-    dot.className = 'dot' + (st.paused ? ' pause' : st.running ? ' run' : st.lastError ? ' err' : '');
-    $('statusText').textContent = st.statusText || I.t(st.running ? 'status_running' : 'status_stopped');
-    const event = $('lastEvent');
-    if (event) {
-      const nextEvent = st.lastEvent || '';
-      if (event.textContent !== nextEvent && nextEvent) {
-        event.classList.remove('event-in');
-        void event.offsetWidth;
-        event.classList.add('event-in');
-      }
-      event.hidden = !nextEvent;
-      event.textContent = nextEvent;
+    const sameRun = !st.runId || !lastSnapshot || !lastSnapshot.runId || Number(st.runId) === Number(lastSnapshot.runId);
+    if (sameRun && lastSnapshot && Number(st.seq) && Number(lastSnapshot.seq) > Number(st.seq)) return;
+    lastSnapshot = Object.assign({}, lastSnapshot || {}, st);
+    const snapshot = lastSnapshot;
+    const noFeed = snapshot.error === 'open_feed' || (snapshot.onFeed === false && !snapshot.running && !snapshot.paused && !snapshot.lastError && (snapshot.phase === 'stopped' || snapshot.phase === 'no_feed'));
+    const phase = noFeed ? 'no_feed' : normalizePhase(snapshot.phase, snapshot.paused ? 'paused' : snapshot.running ? 'searching' : 'stopped');
+    const status = noFeed ? I.t('open_feed') : snapshot.statusText || I.t(snapshot.running ? 'status_running' : 'status_stopped');
+    const statusText = $('statusText');
+    if (statusText.textContent !== status) {
+      $('statusText').textContent = status;
+      $('statusText').parentElement.classList.remove('status-in');
+      void statusText.offsetWidth;
+      statusText.parentElement.classList.add('status-in');
     }
-    setNum('cSession', st.session || 0);
-    setNum('cToday', st.today || 0);
-    setNum('cTotal', st.total || 0);
+    text('statusDetail', noFeed ? I.t('status_detail_no_feed') : snapshot.statusDetail || phaseDetail(snapshot));
+    text('lastEvent', snapshot.lastEvent || '—');
+    text('cMode', snapshot.currentMode || I.t('mode_current'));
+    setNum('cSession', snapshot.session || 0);
+    setNum('cToday', snapshot.today || 0);
+    setNum('cTotal', snapshot.total || 0);
 
-    const modeChip = $('modeChip');
-    if (st.running && st.currentMode) { modeChip.hidden = false; $('cMode').textContent = st.currentMode; }
-    else modeChip.hidden = true;
+    const dot = $('dot');
+    dot.className = 'connection-dot' + (snapshot.paused ? ' pause' : snapshot.running ? ' run' : snapshot.lastError || phase === 'no_feed' ? ' err' : '');
+    text('connectionText', snapshot.running ? I.t('connection_running') : snapshot.paused ? I.t('connection_paused') : snapshot.lastError || phase === 'no_feed' ? I.t('connection_attention') : I.t('connection_idle'));
+    document.body.dataset.phase = phase;
+    document.body.classList.toggle('is-running', !!snapshot.running && !snapshot.paused);
+    renderRoute(phase);
+    renderLiveClock(Date.now());
 
-    const rateChip = $('rateChip');
-    const elapsed = st.startedAt ? Date.now() - st.startedAt : 0;
-    if (st.running && st.session >= 3 && elapsed > 60000) {
-      rateChip.hidden = false;
-      $('cRate').textContent = Math.round(st.session * 3600000 / elapsed);
-    } else rateChip.hidden = true;
+    const primary = $('startBtn');
+    const paused = !!snapshot.paused;
+    text('startLabel', paused ? I.t('btn_resume') : I.t('btn_start'));
+    text('startIcon', paused ? '↻' : '▶');
+    primary.disabled = !!snapshot.running && !paused;
+    $('stopBtn').disabled = !snapshot.running && !snapshot.paused;
+  }
 
-    document.body.classList.toggle('is-running', !!st.running && !st.paused);
-    document.body.classList.toggle('is-paused', !!st.paused);
-    document.body.dataset.phase = st.phase || (st.paused ? 'paused' : st.running ? 'running' : 'stopped');
-
-    const err = $('err');
-    if (st.lastError) { err.hidden = false; err.textContent = st.lastError; }
-    else err.hidden = true;
-
-    const note = $('filterNote');
-    if (st.filterNote && st.filterNote.text) {
-      note.hidden = false;
-      note.textContent = st.filterNote.text;
-      note.classList.toggle('warn', !st.filterNote.ok);
-    } else note.hidden = true;
-    const resume = $('resumeBtn');
-    if (resume) resume.hidden = !st.paused;
-    const start = $('startBtn');
-    if (start) start.disabled = !!st.running;
-    const stop = $('stopBtn');
-    if (stop) stop.disabled = !st.running && !st.paused;
+  function connectStatusStream() {
+    if (statusPort) return;
+    try {
+      statusPort = chrome.runtime.connect({ name: 'pure-status' });
+      statusPort.onMessage.addListener((message) => {
+        if (message && message.snapshot) render(message.snapshot);
+      });
+      statusPort.onDisconnect.addListener(() => {
+        statusPort = null;
+        clearTimeout(reconnectTimer);
+        reconnectTimer = setTimeout(connectStatusStream, 260);
+      });
+    } catch (e) { statusPort = null; }
   }
 
   $('startBtn').addEventListener('click', async () => {
-    const cfg = readForm();
-    chrome.storage.local.set({ cfg });
-    const st = await sendToTab({ cmd: 'start', cfg });
-    render(st);
+    if (lastSnapshot && lastSnapshot.paused) {
+      const status = await sendToTab({ cmd: 'resume' });
+      if (status) render(status); else renderNoFeed();
+    }
+    else {
+      const cfg = readForm();
+      chrome.storage.local.set({ cfg });
+      const status = await sendToTab({ cmd: 'start', cfg });
+      if (status) render(status); else renderNoFeed();
+    }
   });
-  $('stopBtn').addEventListener('click', async () => {
-    const st = await sendToTab({ cmd: 'stop' });
-    render(st);
+  $('stopBtn').addEventListener('click', async () => render(await sendToTab({ cmd: 'stop' })));
+  $('diagBtn').addEventListener('click', async () => {
+    const st = await sendToTab({ cmd: 'getStatus' }) || lastSnapshot || {};
+    const lines = [
+      'Pure Auto-Liker 3.0.1', 'phase=' + (st.phase || '?'), 'seq=' + (st.seq || 0),
+      'feed=' + (st.onFeed ? 'yes' : 'no'), 'session=' + (st.session || 0),
+      'today=' + (st.today || 0), 'total=' + (st.total || 0), 'http=' + (st.lastHttpStatus || 0),
+      'phaseStartedAt=' + (st.phaseStartedAt || '-'), 'nextActionAt=' + (st.nextActionAt || '-'),
+      'last=' + (st.lastEvent || '-'), 'error=' + (st.lastError || '-')
+    ];
+    try { await navigator.clipboard.writeText(lines.join('\n')); showToast(I.t('toast_diag')); }
+    catch (e) { showToast(I.t('toast_copy_failed')); }
   });
-  const resumeBtn = $('resumeBtn');
-  if (resumeBtn) resumeBtn.addEventListener('click', async () => render(await sendToTab({ cmd: 'resume' })));
-  const diagBtn = $('diagBtn');
-  if (diagBtn) diagBtn.addEventListener('click', async () => {
-    const st = await sendToTab({ cmd: 'getStatus' }) || {};
-    const text = ['Pure Auto-Liker 3.0.0', 'phase=' + (st.phase || '?'), 'feed=' + (st.onFeed ? 'yes' : 'no'), 'session=' + (st.session || 0), 'today=' + (st.today || 0), 'total=' + (st.total || 0), 'http=' + (st.lastHttpStatus || 0), 'last=' + (st.lastEvent || '-'), 'error=' + (st.lastError || '-')].join('\n');
-    try { await navigator.clipboard.writeText(text); showToastText(I.t('toast_diag')); }
-    catch (e) { showToastText(I.t('toast_copy_failed')); }
-  });
-
-  document.querySelectorAll('.preset').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const p = PRESETS[btn.dataset.preset];
-      for (const k in p) $(k).value = p[k];
-      $('instantPace').checked = false;
-      saveCfg();
-    });
-  });
-
+  document.querySelectorAll('.preset').forEach((button) => button.addEventListener('click', () => {
+    const preset = PRESETS[button.dataset.preset];
+    for (const key in preset) $(key).value = preset[key];
+    $('instantPace').checked = false;
+    saveCfg();
+  }));
   numFields.forEach((id) => $(id).addEventListener('change', saveCfg));
   $('autoFilters').addEventListener('change', saveCfg);
   $('dryRun').addEventListener('change', saveCfg);
   $('instantPace').addEventListener('change', saveCfg);
   $('distance').addEventListener('change', () => { syncCustomCityRow(); saveCfg(); });
-
-  // Typed by hand — debounce so the toast doesn't fire on every keystroke.
   let cityTimer = null;
   $('customCity').addEventListener('input', () => {
     clearTimeout(cityTimer);
@@ -258,7 +327,6 @@
   chrome.storage.local.get(['cfg'], (data) => {
     const cfg = Object.assign({}, DEFAULTS, data.cfg || {});
     if (data.cfg && (data.cfg.pacingSchemaVersion !== 3 || !data.cfg.scrollPacingConfigured)) {
-      // Keep old saved speed values; the new switch controls instant mode.
       cfg.instant = data.cfg.instant !== false;
       if (!data.cfg.scrollPacingConfigured && Number(data.cfg.scrollPauseMin) === 0 && Number(data.cfg.scrollPauseMax) === 0) {
         cfg.scrollPauseMin = DEFAULTS.scrollPauseMin;
@@ -270,7 +338,9 @@
     }
     fillForm(cfg);
   });
-  async function poll() { render(await sendToTab({ cmd: 'getStatus' })); }
-  poll();
-  setInterval(poll, 1000);
+
+  connectStatusStream();
+  sendToTab({ cmd: 'getStatus' }).then((st) => { if (st) render(st); else renderNoFeed(); });
+  setInterval(() => sendToTab({ cmd: 'getStatus' }).then((st) => st && render(st)), 10000);
+  setInterval(() => renderLiveClock(Date.now()), 100);
 })();

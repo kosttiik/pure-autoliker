@@ -10,6 +10,8 @@
   const requests = new Map();
   const sessionStore = chrome.storage.session || null;
   let run = { tabId: null, phase: 'stopped', runId: 0, startedAt: null, lastError: null, lastStatus: null };
+  const statusPorts = new Set();
+  let persistTimer = null;
 
   function numberOrZero(value) {
     const n = Number(value);
@@ -23,20 +25,28 @@
     if (!status || typeof status !== 'object') return;
     const previous = run.lastStatus || {};
     run.lastStatus = {
+      running: status.running == null ? !!previous.running : !!status.running,
+      paused: status.paused == null ? !!previous.paused : !!status.paused,
       session: numberOrZero(status.session),
       today: numberOrZero(status.today),
       total: numberOrZero(status.total),
       startedAt: status.startedAt || previous.startedAt || null,
       statusText: status.statusText || previous.statusText || 'stopped',
       currentMode: status.currentMode || null,
-      filterNote: status.filterNote || previous.filterNote || null,
+      filterNote: status.filterNote === undefined ? (previous.filterNote || null) : status.filterNote,
       lastError: status.lastError || null,
       lastHttpStatus: numberOrZero(status.lastHttpStatus),
-      lastEvent: status.lastEvent || previous.lastEvent || null,
+      lastEvent: status.lastEvent === undefined ? (previous.lastEvent || null) : status.lastEvent,
       onFeed: status.onFeed == null ? !!previous.onFeed : !!status.onFeed,
       attempt: status.attempt || null,
       pending: numberOrZero(status.pending),
-      phase: status.phase || previous.phase || 'stopped'
+      phase: status.phase || previous.phase || 'stopped',
+      seq: numberOrZero(status.seq),
+      updatedAt: status.updatedAt || previous.updatedAt || null,
+      phaseStartedAt: status.phaseStartedAt || previous.phaseStartedAt || null,
+      nextActionAt: status.nextActionAt || null,
+      lastEventAt: status.lastEventAt === undefined ? (previous.lastEventAt || null) : status.lastEventAt,
+      waitKind: status.waitKind || null
     };
   }
 
@@ -71,6 +81,49 @@
     try { sessionStore.set({ pureRun: run }); } catch (e) {}
   }
 
+  function persistRunSoon() {
+    if (persistTimer) return;
+    persistTimer = setTimeout(() => {
+      persistTimer = null;
+      persistRun();
+    }, 250);
+  }
+
+  function statusForPopup() {
+    if (run.tabId == null) return Object.assign({ runId: run.runId }, stoppedStatus());
+    return Object.assign({ ok: true, runTabId: run.tabId, runId: run.runId }, run.lastStatus || {
+      running: run.phase === 'running',
+      paused: run.phase === 'paused',
+      phase: run.phase === 'paused' ? 'paused' : run.phase === 'running' ? 'starting' : 'stopped',
+      statusText: run.phase === 'paused' ? 'paused' : run.phase === 'running' ? 'starting…' : 'stopped'
+    }, { ok: true, runTabId: run.tabId, runId: run.runId });
+  }
+
+  function broadcastStatus(status) {
+    const payload = { type: 'status.snapshot', snapshot: Object.assign({ ok: true, runTabId: run.tabId, runId: run.runId }, status || {}) };
+    for (const port of statusPorts) {
+      try { port.postMessage(payload); }
+      catch (e) { statusPorts.delete(port); }
+    }
+  }
+
+  function handleStatusUpdate(snapshot, senderTabId) {
+    if (senderTabId == null || run.tabId !== senderTabId || !snapshot) return;
+    rememberStatus(snapshot);
+    if (snapshot.paused) {
+      run.phase = 'paused';
+      run.lastError = snapshot.lastError || null;
+    } else if (snapshot.running) {
+      run.phase = 'running';
+      run.lastError = null;
+    } else if (snapshot.phase === 'stopped' || snapshot.phase === 'cap_reached') {
+      run.phase = 'stopped';
+      run.lastError = snapshot.lastError || null;
+    }
+    persistRunSoon();
+    broadcastStatus(Object.assign({ ok: true, runTabId: run.tabId, runId: run.runId }, run.lastStatus));
+  }
+
   if (sessionStore) {
     try {
       sessionStore.get(['pureRun'], (data) => {
@@ -81,6 +134,13 @@
       });
     } catch (e) {}
   }
+
+  chrome.runtime.onConnect.addListener((port) => {
+    if (!port || port.name !== 'pure-status') return;
+    statusPorts.add(port);
+    try { port.postMessage({ type: 'status.snapshot', snapshot: statusForPopup() }); } catch (e) {}
+    port.onDisconnect.addListener(() => statusPorts.delete(port));
+  });
 
   function sendTab(tabId, message) {
     return new Promise((resolve) => {
@@ -227,7 +287,10 @@
 
   async function startRun(cfg, preferredTabId) {
     const tab = await findRunTab(preferredTabId);
-    if (!tab) return { ok: false, error: 'open_feed' };
+    if (!tab) {
+      broadcastStatus({ ok: false, runTabId: null, running: false, paused: false, phase: 'stopped', statusText: 'open_feed', error: 'open_feed', onFeed: false });
+      return { ok: false, error: 'open_feed' };
+    }
     if (run.tabId != null && run.tabId !== tab.id) {
       const oldStatus = await sendTab(run.tabId, { cmd: 'stop' });
       rememberStatus(oldStatus);
@@ -240,11 +303,13 @@
       run.phase = 'paused';
       run.lastError = 'content_unavailable';
       persistRun();
+      broadcastStatus({ ok: false, runTabId: tab.id, running: false, paused: true, phase: 'paused', statusText: 'content unavailable', lastError: 'content_unavailable' });
       return { ok: false, error: 'content_unavailable' };
     }
     rememberStatus(status);
     persistRun();
-    return Object.assign({ ok: true, runTabId: tab.id }, status);
+    broadcastStatus(Object.assign({ ok: true, runTabId: tab.id, runId: run.runId }, run.lastStatus));
+    return Object.assign({ ok: true, runTabId: tab.id, runId: run.runId }, status);
   }
 
   async function stopRun() {
@@ -259,14 +324,18 @@
     }
     run = { tabId: null, phase: 'stopped', runId: run.runId + 1, startedAt: null, lastError: null, lastStatus: run.lastStatus || null };
     persistRun();
-    return Object.assign(stoppedStatus(), finalStatus || {}, {
+    const stopped = Object.assign(stoppedStatus(), finalStatus || {}, {
       ok: true,
       runTabId: null,
       running: false,
       paused: false,
       phase: 'stopped',
+      runId: run.runId,
       statusText: (finalStatus && finalStatus.statusText) || (run.lastStatus && run.lastStatus.statusText) || 'stopped'
     });
+    rememberStatus(stopped);
+    broadcastStatus(stopped);
+    return stopped;
   }
 
   chrome.debugger.onEvent.addListener((source, method, params) => {
@@ -324,6 +393,7 @@
     if (run.tabId === tabId) {
       run = { tabId: null, phase: 'stopped', runId: run.runId + 1, startedAt: null, lastError: 'tab_closed', lastStatus: run.lastStatus || null };
       persistRun();
+      broadcastStatus(Object.assign(stoppedStatus(), { lastError: 'tab_closed', statusText: 'tab closed' }));
     }
   });
 
@@ -331,6 +401,11 @@
     if (!msg || !msg.cmd) return;
     const senderTabId = sender.tab && sender.tab.id;
     const tabId = senderTabId != null ? senderTabId : run.tabId;
+    if (msg.cmd === 'status.update') {
+      handleStatusUpdate(msg.snapshot, senderTabId);
+      sendResponse({ ok: true });
+      return;
+    }
     if (msg.cmd === 'run.start') { startRun(msg.cfg || {}, msg.preferredTabId).then(sendResponse); return true; }
     if (msg.cmd === 'run.stop') { stopRun().then(sendResponse); return true; }
     if (msg.cmd === 'run.resume') {
@@ -341,8 +416,8 @@
     if (msg.cmd === 'run.status') {
       if (run.tabId == null) { sendResponse(stoppedStatus()); return true; }
       sendTab(run.tabId, { cmd: 'getStatus' }).then((status) => {
-        if (status) { rememberStatus(status); persistRun(); }
-        sendResponse(Object.assign({ ok: true, runTabId: run.tabId, phase: run.phase, lastError: run.lastError }, status || run.lastStatus || { running: false, paused: run.phase === 'paused' }));
+        if (status) { rememberStatus(status); persistRunSoon(); }
+      sendResponse(Object.assign({ ok: true, runTabId: run.tabId, runId: run.runId, phase: run.phase, lastError: run.lastError }, status || run.lastStatus || { running: false, paused: run.phase === 'paused' }));
       });
       return true;
     }

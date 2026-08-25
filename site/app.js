@@ -3,7 +3,7 @@
   "use strict";
 
   var REPO = "kosttiik/pure-autoliker";
-  var FALLBACK_VERSION = "v3.0.0";
+  var FALLBACK_VERSION = "v3.0.1";
 
   var DICT = {
     en: {
@@ -13,7 +13,8 @@
       hero_sub: "A browser extension that auto-likes new profiles in the pure.app feed — with a human-like pace, rate limits and a city filter. Open source, nothing extra.",
       hero_cta_install: "Install from GitHub", hero_cta_how: "How it works",
       hero_meta_license: "Open license", hero_meta_version: "From GitHub releases", hero_meta_browsers: "Any Chromium browser",
-      popup_subtitle: "smart auto-likes", popup_running: "Running", popup_paused: "Paused",
+      popup_subtitle: "smart auto-likes", popup_running: "Running", popup_paused: "Paused", popup_continue: "Continue",
+      popup_live_session: "live session", popup_last_event: "last event",
       popup_session: "session", popup_today: "today", popup_total: "total", popup_city: "Berlin", popup_hour: "hr",
       popup_start: "Start", popup_stop: "Stop", popup_location: "Location", popup_speed: "Pace",
       popup_city_full: "Berlin", popup_calm: "Calm", popup_normal: "Normal", popup_turbo: "Turbo",
@@ -73,7 +74,8 @@
       hero_sub: "Расширение для браузера, которое само лайкает новые профили в ленте pure.app — с человечным темпом, лимитами и фильтром по городу. Открытый код, ничего лишнего.",
       hero_cta_install: "Установить с GitHub", hero_cta_how: "Как это работает",
       hero_meta_license: "Открытая лицензия", hero_meta_version: "Из релизов GitHub", hero_meta_browsers: "Любой Chromium-браузер",
-      popup_subtitle: "умные авто-лайки", popup_running: "Работает", popup_paused: "Пауза",
+      popup_subtitle: "умные авто-лайки", popup_running: "Работает", popup_paused: "Пауза", popup_continue: "Продолжить",
+      popup_live_session: "текущая сессия", popup_last_event: "последнее событие",
       popup_session: "сессия", popup_today: "сегодня", popup_total: "всего", popup_city: "Москва", popup_hour: "час",
       popup_start: "Старт", popup_stop: "Стоп", popup_location: "Локация", popup_speed: "Темп",
       popup_city_full: "Москва", popup_calm: "Спокойно", popup_normal: "Обычно", popup_turbo: "Турбо",
@@ -205,7 +207,7 @@
     var setVersion = function (v) {
       v = norm(v);
       // Keep the landing aligned with the shipped extension before the first
-      // 3.0.0 release is published; newer GitHub releases remain dynamic.
+      // 3.0.1 release is published; newer GitHub releases remain dynamic.
       if (versionNumber(v) < versionNumber(FALLBACK_VERSION)) v = FALLBACK_VERSION;
       el.textContent = v;
       document.querySelectorAll("[data-version]").forEach(function (node) { node.textContent = v; });
@@ -223,10 +225,53 @@
       .catch(function () {});
   }
 
+  function setupPopupDemo() {
+    var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    var demo = document.querySelector(".cockpit-demo:not(.landing-popup-mini)");
+    if (!demo || reduce) return;
+    var copy = {
+      en: [
+        ["searching", "Looking for profiles…", "Scanning the feed", "Like confirmed", 22],
+        ["scrolling", "Scrolling the feed…", "Waiting for the next cards", "Like confirmed", 46],
+        ["request_pending", "Waiting for confirmation…", "The trusted click is in flight", "Like request sent", 72],
+        ["confirmed", "Like confirmed", "The next profile is ready", "Like confirmed", 100]
+      ],
+      ru: [
+        ["searching", "Ищу анкеты…", "Сканирую ленту", "Лайк подтверждён", 22],
+        ["scrolling", "Мотаю ленту…", "Жду следующую пачку", "Лайк подтверждён", 46],
+        ["request_pending", "Жду подтверждение…", "Trusted-клик отправлен", "Запрос лайка отправлен", 72],
+        ["confirmed", "Лайк подтверждён", "Следующая анкета готова", "Лайк подтверждён", 100]
+      ]
+    };
+    var index = 0;
+    var paint = function () {
+      var item = (copy[document.documentElement.lang] || copy.ru)[index % 4];
+      demo.setAttribute("data-demo-state", item[0]);
+      var status = demo.querySelector("[data-demo-status]");
+      var detail = demo.querySelector("[data-demo-detail]");
+      var event = demo.querySelector("[data-demo-event]");
+      if (status) status.textContent = item[1];
+      if (detail) detail.textContent = item[2];
+      if (event) event.textContent = item[3];
+      var nodes = demo.querySelectorAll(".demo-route i");
+      var active = Math.min(3, Math.floor(index / 1));
+      for (var n = 0; n < nodes.length; n++) {
+        nodes[n].classList.toggle("active", n === active);
+        nodes[n].classList.toggle("done", n < active);
+      }
+      var bar = demo.querySelector(".demo-progress i");
+      if (bar) bar.style.transform = "scaleX(" + (item[4] / 100) + ")";
+      index = (index + 1) % 4;
+    };
+    paint();
+    window.setInterval(paint, 2400);
+  }
+
   function init() {
     applyLang(detectLang());
     setupReveal();
     setupFaq();
+    setupPopupDemo();
     fetchVersion();
     var btn = document.getElementById("langBtn");
     if (btn) btn.addEventListener("click", function () {
