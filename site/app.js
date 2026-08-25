@@ -14,16 +14,21 @@
       hero_cta_install: "Install from GitHub", hero_cta_how: "How it works",
       hero_meta_license: "Open license", hero_meta_version: "From GitHub releases", hero_meta_browsers: "Any Chromium browser",
       popup_subtitle: "smart auto-likes", popup_running: "Running", popup_paused: "Paused", popup_continue: "Continue",
-      popup_live_session: "live session", popup_last_event: "last event",
+      popup_demo_wait: "0.8s", popup_demo_waiting: "waiting", popup_demo_active: "active", popup_demo_paused: "paused", popup_resume_hint: "Continue when the feed is clear",
+      popup_demo_status_scroll: "Scrolling the feed…", popup_demo_detail_search: "Scanning the feed", popup_demo_event_confirmed: "Like confirmed",
+      route_search: "search", route_scroll: "scroll", route_like: "like", route_confirm: "confirm",
+      lang_switch_title: "Switch language",
+      popup_live_session: "live session", popup_last_event: "last event", aria_live_session_landing: "Live session", aria_location_landing: "Feed location",
       popup_session: "session", popup_today: "today", popup_total: "total", popup_city: "Berlin", popup_hour: "hr",
       popup_start: "Start", popup_stop: "Stop", popup_location: "Location", popup_speed: "Pace",
       popup_city_full: "Berlin", popup_calm: "Calm", popup_normal: "Normal", popup_turbo: "Turbo",
       popup_calm_s: "1.5–3 s", popup_normal_s: "0.8–1.2 s", popup_turbo_s: "0.35–0.7 s",
-      instant_landing: "No pause between likes <small>scrolling remains paced</small>",
+      instant_landing: "No pause <small>continue after each safety check</small>", dryrun_row_landing: "Check without clicks <small>highlight only, no likes</small>",
+      advanced_landing: "Fine tuning", f_min_landing: "Min delay, ms", f_max_landing: "Max delay, ms", f_longpause_landing: "Long pause every", f_cap_landing: "Daily cap <small>0 = off</small>", f_smin_landing: "Scroll pause min, ms", f_smax_landing: "Scroll pause max, ms",
       popup_hint_title: "Tip:", popup_hint: "run the first pass with Check without clicks — hearts get highlighted without any likes.",
       popup_dryrun: "Check without clicks", popup_autofilter: "Auto-filter",
       event_confirmed_landing: "Like confirmed", location_field_landing: "Feed location",
-      autofilter_landing: "Auto-apply filter", advanced_landing: "Fine tuning",
+      autofilter_landing: "Auto-apply filter",
       dryrun_landing: "Check without clicks", copy_diag_landing: "Copy diagnostics",
       event_paused_landing: "Feed is covered — paused",
       how_eyebrow: "In 4 steps", how_title: "From install to first like in a couple of minutes",
@@ -75,16 +80,21 @@
       hero_cta_install: "Установить с GitHub", hero_cta_how: "Как это работает",
       hero_meta_license: "Открытая лицензия", hero_meta_version: "Из релизов GitHub", hero_meta_browsers: "Любой Chromium-браузер",
       popup_subtitle: "умные авто-лайки", popup_running: "Работает", popup_paused: "Пауза", popup_continue: "Продолжить",
-      popup_live_session: "текущая сессия", popup_last_event: "последнее событие",
+      popup_demo_wait: "0,8с", popup_demo_waiting: "ожидание", popup_demo_active: "активно", popup_demo_paused: "пауза", popup_resume_hint: "Продолжите, когда лента освободится",
+      popup_demo_status_scroll: "Мотаю ленту…", popup_demo_detail_search: "Ищу новые анкеты", popup_demo_event_confirmed: "Лайк подтверждён",
+      route_search: "поиск", route_scroll: "скролл", route_like: "лайк", route_confirm: "ответ",
+      lang_switch_title: "Сменить язык",
+      popup_live_session: "текущая сессия", popup_last_event: "последнее событие", aria_live_session_landing: "Текущая сессия", aria_location_landing: "Локация ленты",
       popup_session: "сессия", popup_today: "сегодня", popup_total: "всего", popup_city: "Москва", popup_hour: "час",
       popup_start: "Старт", popup_stop: "Стоп", popup_location: "Локация", popup_speed: "Темп",
       popup_city_full: "Москва", popup_calm: "Спокойно", popup_normal: "Обычно", popup_turbo: "Турбо",
       popup_calm_s: "1,5–3 с", popup_normal_s: "0,8–1,2 с", popup_turbo_s: "0,35–0,7 с",
-      instant_landing: "Без паузы между лайками <small>прокрутка остаётся плавной</small>",
+      instant_landing: "Без паузы <small>продолжать после каждой проверки</small>", dryrun_row_landing: "Проверка без кликов <small>только подсветка, без лайков</small>",
+      advanced_landing: "Точная настройка", f_min_landing: "Мин. задержка, мс", f_max_landing: "Макс. задержка, мс", f_longpause_landing: "Длинная пауза каждые", f_cap_landing: "Дневной лимит <small>0 = выкл.</small>", f_smin_landing: "Мин. пауза скролла, мс", f_smax_landing: "Макс. пауза скролла, мс",
       popup_hint_title: "Совет:", popup_hint: "первый запуск включите проверку без кликов — сердечки просто подсветятся.",
       popup_dryrun: "Проверка без кликов", popup_autofilter: "Авто-фильтр",
       event_confirmed_landing: "Лайк подтверждён", location_field_landing: "Локация ленты",
-      autofilter_landing: "Авто-выставлять фильтр", advanced_landing: "Точная настройка",
+      autofilter_landing: "Авто-выставлять фильтр",
       dryrun_landing: "Проверка без кликов", copy_diag_landing: "Скопировать диагностику",
       event_paused_landing: "Лента перекрыта — пауза",
       how_eyebrow: "За 4 шага", how_title: "От установки до первого лайка — пара минут",
@@ -137,7 +147,7 @@
       var saved = localStorage.getItem("pl_lang");
       if (saved === "ru" || saved === "en") return saved;
     } catch (e) {}
-    return "ru";
+    return ((navigator.language || "en").toLowerCase().indexOf("ru") === 0) ? "ru" : "en";
   }
 
   function applyLang(lang) {
@@ -154,13 +164,25 @@
       var htmlKey = htmlNodes[h].getAttribute("data-i18n-html");
       if (D[htmlKey] != null) htmlNodes[h].innerHTML = D[htmlKey];
     }
+    var ariaNodes = document.querySelectorAll("[data-i18n-aria]");
+    for (var a = 0; a < ariaNodes.length; a++) {
+      var ariaKey = ariaNodes[a].getAttribute("data-i18n-aria");
+      if (D[ariaKey] != null) ariaNodes[a].setAttribute("aria-label", D[ariaKey]);
+    }
+    document.querySelectorAll(".demo-session").forEach(function (node) { node.setAttribute("aria-label", D.aria_live_session_landing); });
+    document.querySelectorAll(".demo-native-select").forEach(function (node) { node.setAttribute("aria-label", D.aria_location_landing); });
     var btn = document.getElementById("langBtn");
-    if (btn) btn.textContent = lang === "ru" ? "EN" : "RU";
+    if (btn) {
+      btn.textContent = lang === "ru" ? "EN" : "RU";
+      btn.title = D.lang_switch_title;
+      btn.setAttribute("aria-label", D.lang_switch_title);
+    }
   }
 
   function setLang(lang) {
     try { localStorage.setItem("pl_lang", lang); } catch (e) {}
     applyLang(lang);
+    if (typeof window.__pureLandingDemoPaint === "function") window.__pureLandingDemoPaint();
   }
 
   function setupReveal() {
@@ -194,6 +216,14 @@
         if (!isOpen) item.classList.add("open");
       });
     });
+  }
+
+  function setupHeaderShadow() {
+    var header = document.querySelector(".hdr");
+    if (!header) return;
+    var update = function () { header.classList.toggle("is-scrolled", window.scrollY > 2); };
+    update();
+    window.addEventListener("scroll", update, { passive: true });
   }
 
   function fetchVersion() {
@@ -244,33 +274,56 @@
       ]
     };
     var index = 0;
+    var previousStatus = null;
     var paint = function () {
       var item = (copy[document.documentElement.lang] || copy.ru)[index % 4];
       demo.setAttribute("data-demo-state", item[0]);
       var status = demo.querySelector("[data-demo-status]");
       var detail = demo.querySelector("[data-demo-detail]");
       var event = demo.querySelector("[data-demo-event]");
-      if (status) status.textContent = item[1];
+      if (status) {
+        if (previousStatus !== item[1]) {
+          status.textContent = item[1];
+          var statusWindow = status.parentElement;
+          statusWindow.classList.remove("demo-status-in");
+          void statusWindow.offsetWidth;
+          statusWindow.classList.add("demo-status-in");
+        }
+        previousStatus = item[1];
+      }
       if (detail) detail.textContent = item[2];
       if (event) event.textContent = item[3];
-      var nodes = demo.querySelectorAll(".demo-route i");
-      var active = Math.min(3, Math.floor(index / 1));
+      var nodes = demo.querySelectorAll(".demo-route-step");
+      var active = Math.min(3, index % 4);
       for (var n = 0; n < nodes.length; n++) {
         nodes[n].classList.toggle("active", n === active);
         nodes[n].classList.toggle("done", n < active);
       }
-      var bar = demo.querySelector(".demo-progress i");
+      var progressRow = demo.querySelector(".demo-progress-row");
+      if (progressRow) progressRow.classList.toggle("is-activity", item[0] === "searching" || item[0] === "scrolling");
+      var bar = demo.querySelector(".demo-progress-track i");
       if (bar) bar.style.transform = "scaleX(" + (item[4] / 100) + ")";
+      var progress = demo.querySelector("[data-demo-progress]");
+      if (progress) {
+        var progressKey = item[0] === "request_pending" ? "popup_demo_waiting" : "popup_demo_active";
+        progress.textContent = (DICT[document.documentElement.lang] || DICT.ru)[progressKey];
+      }
+      var counters = demo.querySelectorAll(".demo-counters strong");
+      for (var c = 0; c < counters.length; c++) {
+        counters[c].classList.toggle("demo-count-bump", item[0] === "confirmed");
+      }
       index = (index + 1) % 4;
     };
+    window.__pureLandingDemoPaint = paint;
     paint();
-    window.setInterval(paint, 2400);
+    window.setInterval(paint, 3200);
   }
 
   function init() {
     applyLang(detectLang());
     setupReveal();
     setupFaq();
+    setupHeaderShadow();
     setupPopupDemo();
     fetchVersion();
     var btn = document.getElementById("langBtn");

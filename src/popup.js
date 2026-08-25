@@ -37,10 +37,27 @@
     'waiting_long', 'waiting_overlay', 'clicking', 'request_pending', 'confirmed',
     'already', 'retry_wait', 'dry_run', 'cap_reached', 'paused', 'no_feed'
   ]);
+  const PHASE_STATUS_KEYS = {
+    stopped: 'status_stopped', starting: 'status_starting', setting_location: 'status_set_location',
+    searching: 'status_search', scrolling: 'status_scroll', waiting_pace: 'status_waiting',
+    waiting_long: 'status_longpause', waiting_overlay: 'status_overlay', clicking: 'status_like',
+    request_pending: 'status_confirming', confirmed: 'status_confirmed', already: 'status_already',
+    retry_wait: 'status_retrying', dry_run: 'status_dryrun', cap_reached: 'status_cap',
+    paused: 'status_paused', no_feed: 'open_feed'
+  };
+  const RAW_STATUS_KEYS = {
+    stopped: 'status_stopped', running: 'status_running',
+    'starting…': 'status_starting', 'starting...': 'status_starting',
+    paused: 'status_paused', open_feed: 'open_feed',
+    'content unavailable': 'status_unavailable', 'tab closed': 'status_tab_closed'
+  };
+  const TIMEOUT_REVEAL_MS = 2400;
   let lastSnapshot = null;
   let statusPort = null;
   let reconnectTimer = null;
   let toastTimer = null;
+  let stableStatusKey = '';
+  let stableStatusSince = 0;
 
   function readForm() {
     const number = (id, fallback) => {
@@ -170,8 +187,19 @@
 
   function formatWait(ms) {
     const seconds = Math.max(0, Math.ceil((Number(ms) || 0) / 1000));
-    if (seconds >= 60) return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
-    return seconds + 's';
+    const second = I.t('time_second_short');
+    const minute = I.t('time_minute_short');
+    const hour = I.t('time_hour_short');
+    if (seconds >= 3600) {
+      const h = Math.floor(seconds / 3600);
+      const m = Math.floor((seconds % 3600) / 60);
+      const s = seconds % 60;
+      return h + hour + ' ' + String(m).padStart(2, '0') + minute + ' ' + String(s).padStart(2, '0') + second;
+    }
+    if (seconds >= 60) {
+      return Math.floor(seconds / 60) + minute + ' ' + String(seconds % 60).padStart(2, '0') + second;
+    }
+    return seconds + second;
   }
 
   function renderRoute(phase) {
@@ -188,12 +216,18 @@
   function renderProgress(st, now) {
     const start = Number(st.phaseStartedAt) || 0;
     const end = Number(st.nextActionAt) || 0;
-    const waiting = end > now && start > 0;
+    const waiting = end > now && (start > 0 || Number(st.updatedAt) > 0);
+    const activityWait = st.waitKind === 'search' || st.waitKind === 'scroll' || st.phase === 'scrolling';
+    $('progressRow').classList.toggle('is-activity', activityWait);
+    const stableSince = stableStatusSince || start || Number(st.updatedAt) || now;
+    $('progressBar').parentElement.classList.toggle('is-visible', waiting && !activityWait && now - stableSince >= TIMEOUT_REVEAL_MS);
     let progress = 0;
-    if (waiting) {
+    if (waiting && !activityWait) {
       const total = Math.max(1, end - start);
       progress = Math.min(1, Math.max(0, (now - start) / total));
       text('progressText', formatWait(end - now));
+    } else if (activityWait) {
+      text('progressText', '');
     } else if (st.running && !st.paused) {
       progress = .25;
       text('progressText', I.t('progress_active'));
@@ -223,6 +257,27 @@
     return st.currentMode ? I.t('status_detail_mode', { mode: st.currentMode }) : I.t('status_detail_active');
   }
 
+  function localizedStatus(st, phase, noFeed) {
+    if (noFeed) return I.t('open_feed');
+    const raw = String(st.statusText || '').trim();
+    const rawKey = RAW_STATUS_KEYS[raw.toLowerCase()];
+    if (rawKey) {
+      if (rawKey === 'status_set_location') return I.t(rawKey, { label: st.currentMode || I.t('mode_current') });
+      return I.t(rawKey);
+    }
+    if (raw) return raw;
+    if (phase === 'setting_location') return I.t('status_set_location', { label: st.currentMode || I.t('mode_current') });
+    return I.t(PHASE_STATUS_KEYS[phase] || (st.running ? 'status_running' : 'status_stopped'));
+  }
+
+  function rememberStatusStability(st, phase, status) {
+    const key = [phase, status, Number(st.phaseStartedAt) || 0].join('|');
+    if (key !== stableStatusKey) {
+      stableStatusKey = key;
+      stableStatusSince = Date.now();
+    }
+  }
+
   function renderNoFeed() {
     if (lastSnapshot && (lastSnapshot.running || lastSnapshot.paused)) return;
     render({ running: false, paused: false, phase: 'no_feed', statusText: I.t('open_feed'), statusDetail: I.t('status_detail_no_feed'), session: 0, today: 0, total: 0, seq: 0 });
@@ -236,7 +291,8 @@
     const snapshot = lastSnapshot;
     const noFeed = snapshot.error === 'open_feed' || (snapshot.onFeed === false && !snapshot.running && !snapshot.paused && !snapshot.lastError && (snapshot.phase === 'stopped' || snapshot.phase === 'no_feed'));
     const phase = noFeed ? 'no_feed' : normalizePhase(snapshot.phase, snapshot.paused ? 'paused' : snapshot.running ? 'searching' : 'stopped');
-    const status = noFeed ? I.t('open_feed') : snapshot.statusText || I.t(snapshot.running ? 'status_running' : 'status_stopped');
+    const status = localizedStatus(snapshot, phase, noFeed);
+    rememberStatusStability(snapshot, phase, status);
     const statusText = $('statusText');
     if (statusText.textContent !== status) {
       $('statusText').textContent = status;

@@ -105,10 +105,13 @@ body[data-phase="paused"] .activity-orb, body[data-phase="cap_reached"] .activit
 .route-step.done .route-node { border-color: var(--phase); background: var(--phase); }
 .route-line { position: relative; flex: 1; height: 9px; margin: 0 3px; border-top: 1px solid #ded4e4; }
 .route-line i { position: absolute; left: 0; top: -2px; width: 25%; height: 3px; border-radius: 9px; background: var(--phase); opacity: 0; transform: translateX(-100%); }
-body[data-phase="searching"] .route-line:first-of-type i, body[data-phase="scrolling"] .route-line:first-of-type i, body[data-phase="clicking"] .route-line:nth-of-type(2) i, body[data-phase="request_pending"] .route-line:nth-of-type(3) i { opacity: .75; animation: route-travel 1.15s linear infinite; }
+body[data-phase="searching"] .route-line:nth-child(2) i, body[data-phase="scrolling"] .route-line:nth-child(2) i { width: 100%; opacity: .4; transform: translateX(0); animation: none; }
+body[data-phase="clicking"] .route-line:nth-child(4) i, body[data-phase="request_pending"] .route-line:nth-child(6) i { opacity: .75; animation: route-travel 1.15s linear infinite; }
 @keyframes route-travel { to { transform: translateX(500%); } }
-.progress-row { position: relative; z-index: 1; display: flex; align-items: center; gap: 8px; height: 16px; margin-top: 4px; }
-.progress-track { position: relative; height: 4px; flex: 1; overflow: hidden; border-radius: 99px; background: #eee8f1; }
+.progress-row { position: relative; z-index: 1; display: flex; align-items: center; gap: 8px; height: 16px; margin-top: 4px; transition: opacity .38s ease; }
+.progress-row.is-activity { opacity: 0; pointer-events: none; }
+.progress-track { position: relative; height: 4px; flex: 1; overflow: hidden; border-radius: 99px; background: #eee8f1; opacity: 0; transition: opacity .48s ease; }
+.progress-track.is-visible { opacity: 1; }
 .progress-track::after { content: ""; position: absolute; inset: 0; background: var(--phase); opacity: .12; }
 .progress-track i { display: block; width: 100%; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--violet), var(--accent)); transform: scaleX(var(--progress,0)); transform-origin: left; transition: transform .18s linear, background .25s ease; }
 .progress-row > span { min-width: 55px; color: var(--muted); font-size: 9px; font-variant-numeric: tabular-nums; font-weight: 750; text-align: right; }
@@ -136,7 +139,6 @@ body[data-phase="searching"] .route-line:first-of-type i, body[data-phase="scrol
 .button-icon { font-size: 12px; }
 
 .settings-scroll { min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 0 1px 12px; scrollbar-width: thin; scrollbar-color: #cdbbd7 transparent; }
-.settings-scroll::after { content: ""; position: sticky; bottom: 0; display: block; height: 12px; margin: -12px 0 0; pointer-events: none; background: linear-gradient(transparent,var(--paper)); }
 .panel { display: flex; flex-direction: column; gap: 9px; margin-bottom: 8px; padding: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 7px 18px rgba(64,35,80,.055); animation: panel-in .42s cubic-bezier(.2,.8,.2,1) both; }
 .panel:nth-child(2) { animation-delay: 80ms; }
 @keyframes panel-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }

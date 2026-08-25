@@ -9,8 +9,8 @@
   "background_color": "#f4f1ec",
   "theme_color": "#0e0916",
   "icons": [
-    { "src": "assets/apple-touch-icon.png", "sizes": "180x180", "type": "image/png" },
-    { "src": "assets/pure-icon128.png", "sizes": "128x128", "type": "image/png" },
-    { "src": "favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+    { "src": "assets/apple-touch-icon.png?v=3.0.1-heart", "sizes": "180x180", "type": "image/png" },
+    { "src": "assets/pure-icon128.png?v=3.0.1-heart", "sizes": "128x128", "type": "image/png" },
+    { "src": "favicon.svg?v=3.0.1-heart", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
   ]
 }
