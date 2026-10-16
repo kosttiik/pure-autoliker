@@ -19,7 +19,7 @@ The full window is 800×600; compact view is 380×440 and leaves more of the fee
 
 - Set **Like interval, ms** and **Scroll interval, ms** with a slider, exact number or quick value. `0` adds no pause.
 - Location can follow the site, use a distance or city, or search for another city.
-- **Daily cap** stops after the configured number of confirmed likes; `0` disables it.
+- **Daily cap** reserves capacity for pending and uncertain likes as well as confirmed likes, so slow responses cannot cause overshoot; `0` disables it.
 - **Check without clicks** highlights detected hearts without sending likes.
 - The queue shows the author’s description and dating-intent emoji, with separate sending/confirmation/error icons. Completed rows disappear after 1.8 seconds. Profile descriptions are never written to persistent storage.
 
@@ -33,7 +33,9 @@ Before each press, the extension finds the heart again, verifies the profile ID,
 
 Match notifications are never clicked. A notification outside the target does not interrupt the session; one covering the heart waits for the page to change. If a chat opens, the extension tries Escape, a verified return control or the chat’s backdrop, then finds the feed again. If it cannot return safely, it pauses with a reason.
 
-Counters and deduplication records update only after a matching HTTP 2xx reaction response. Up to 32 requests may be in flight. CAPTCHA and HTTP 401/403/429 pause the session. Automation can conflict with Pure’s rules; the extension does not bypass site protections.
+Counters and deduplication records update only after a matching HTTP 2xx reaction response. Up to 32 recent requests may be in flight. After 30 seconds, a slow request releases its active slot while retaining its confirmation tracking and daily-limit reservation. At most 256 requests are tracked, for up to five minutes each. An isolated timeout, network error or server failure leaves the profile unconfirmed and continues with other profiles; uncertain hearts are not clicked again during that session. CAPTCHA and HTTP 401/403/429 pause the session. Automation can conflict with Pure’s rules; the extension does not bypass site protections.
+
+Unexpected debugger disconnects reconnect automatically in the same session, preserving counters and pending attempts. Failed connections retry after 250 ms, 500 ms, 1 s, 2 s, 4 s, then every 5 s; these are connection-recovery waits, not additional like intervals. Stop cancels recovery. A restored service worker also reclaims its existing debugger connection. Lost response events during a disconnect cannot be reconstructed: only observed HTTP 2xx responses count. An expired Pure login requires signing in again.
 
 ## Storage and migration
 

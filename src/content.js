@@ -35,6 +35,7 @@
     phase: 'stopped',
     attempt: null,
     pending: new Map(),       // request-seen attempts awaiting their final HTTP result
+    uncertainIds: new Set(), // sent without a final answer; reserve daily-limit capacity
     handledIds: new Set(),    // terminal outcomes in this run; blocks a stale SVG from being clicked twice
     lastEvent: null,
     dryRunSeen: new Set(),
@@ -528,7 +529,7 @@
       state.statusText = I18N.t(banner ? 'event_wait_banner' : 'status_target_covered');
       state.diagnostics.waitReason = banner ? 'notification' : gate.reason;
       // Notifications expire by themselves. Never click them or time out a normal match.
-      if (!banner && performance.now() >= deadline) return gate;
+      if (!banner && performance.now() >= deadline) return { ...gate, rescan: true };
       await waitForChange(banner ? 15000 : Math.max(0, deadline - performance.now()));
     }
     return { ok: false, reason: 'cancelled' };
@@ -869,24 +870,27 @@
     const request = new Promise((resolve) => { resolveRequest = resolve; });
     const result = new Promise((resolve) => {
       const waiter = { resolve, resolveRequest, requestSeen: false, noRequestTimer: null, timer: null };
-      waiter.timer = setTimeout(() => {
-        attemptWaiters.delete(attemptId);
-        waiter.resolveRequest({ phase: 'timeout', status: 0 });
-        resolve({ phase: 'timeout', status: 0 });
-      }, 8500);
-      waiter.noRequestTimer = setTimeout(() => {
-        if (!waiter.requestSeen && attemptWaiters.has(attemptId)) {
-          clearTimeout(waiter.timer);
-          attemptWaiters.delete(attemptId);
-          waiter.resolveRequest({ phase: 'no_request', status: 0 });
-          resolve({ phase: 'no_request', status: 0 });
-        }
-      }, 1500);
       attemptWaiters.set(attemptId, waiter);
       try {
         chrome.runtime.sendMessage({ runToken: state.runToken, cmd: 'attempt.arm', attemptId, cardId }, (resp) => {
           const error = chrome.runtime.lastError;
-          resolveReady(!error && !!(resp && resp.ok !== false));
+          const ok = !error && !!(resp && resp.ok !== false);
+          if (ok && attemptWaiters.has(attemptId)) {
+            waiter.timer = setTimeout(() => {
+              attemptWaiters.delete(attemptId);
+              waiter.resolveRequest({ phase: 'timeout', status: 0 });
+              resolve({ phase: 'timeout', status: 0 });
+            }, 300000);
+            waiter.noRequestTimer = setTimeout(() => {
+              if (!waiter.requestSeen && attemptWaiters.has(attemptId)) {
+                clearTimeout(waiter.timer);
+                attemptWaiters.delete(attemptId);
+                waiter.resolveRequest({ phase: 'no_request', status: 0 });
+                resolve({ phase: 'no_request', status: 0 });
+              }
+            }, 10000);
+          }
+          resolveReady(ok);
         });
       } catch (e) {
         resolveReady(false);
@@ -918,6 +922,8 @@
     if (message.phase === 'request_pending') {
       waiter.requestSeen = true;
       clearTimeout(waiter.noRequestTimer);
+      clearTimeout(waiter.timer);
+      waiter.timer = setTimeout(() => finishAttempt({ attemptId: message.attemptId, phase: 'timeout', status: 0 }), 300000);
       waiter.resolveRequest(message);
       return;
     }
@@ -929,10 +935,28 @@
   }
 
   const MAX_PENDING_REQUESTS = 32;
+  const MAX_TRACKED_REQUESTS = 256;
+
+  function activeRequests() {
+    return [...state.pending.values()].filter(item => !item.slow).length;
+  }
+
+  function deferUnconfirmed(target) {
+    state.handledIds.add(target.id);
+    state.uncertainIds.add(target.id);
+    updateQueue(target, 'error');
+    state.lastEvent = I18N.t('event_unconfirmed_continue');
+    state.lastError = null;
+  }
   function watchPendingAttempt(attemptId, target, result, myGen) {
-    state.pending.set(attemptId, { id: target.id, startedAt: Date.now() });
+    const pending = { id: target.id, startedAt: Date.now(), slow: false };
+    state.pending.set(attemptId, pending);
+    // A slow server must not occupy all active slots indefinitely. Keep its
+    // correlation and daily-limit reservation while other profiles proceed.
+    const slowTimer = setTimeout(() => { pending.slow = true; wakeEngine(); }, 30000);
     queueStatusPublish(true);
     result.then((outcome) => {
+      clearTimeout(slowTimer);
       state.pending.delete(attemptId);
       wakeEngine();
       queueStatusPublish(true);
@@ -951,7 +975,7 @@
         return;
       }
       const alreadyPhrases = textPhrases('alreadyLikedPhrases', ['Лайк уже был!', 'Лайк уже был', 'Already liked', 'Like already sent']);
-      if (outcome.phase === 'already' || visiblePhrase(alreadyPhrases)) {
+      if (outcome.phase !== 'blocked' && ![401, 403, 429].includes(Number(outcome.status)) && (outcome.phase === 'already' || visiblePhrase(alreadyPhrases))) {
         updateQueue(target, 'already');
         state.handledIds.add(target.id);
         markLiked(target.id, 'already');
@@ -968,17 +992,14 @@
         state.lastError = reason;
         return;
       }
-      updateQueue(target, 'error');
-      const reason = I18N.t('err_unconfirmed');
-      autoPause(reason);
-      state.lastError = reason;
+      deferUnconfirmed(target);
     }).catch(() => {
+      clearTimeout(slowTimer);
       state.pending.delete(attemptId);
       wakeEngine();
       queueStatusPublish(true);
       if (state.gen === myGen && state.running && !state.paused) {
-        state.lastError = I18N.t('err_unconfirmed');
-        autoPause(state.lastError);
+        deferUnconfirmed(target);
       }
     });
   }
@@ -999,8 +1020,20 @@
     }
     if (msg.cmd === 'debuggerLost') {
       if (msg.runToken !== state.runToken) return;
-      autoPause(I18N.t('err_debugger_lost'));
-      state.lastError = I18N.t('err_debugger_lost');
+      if (!state.running || state.paused) return;
+      state.diagnostics.waitReason = 'connection';
+      state.statusText = I18N.t('status_reconnecting');
+      state.lastEvent = msg.error || I18N.t('status_reconnecting');
+      queueStatusPublish(true);
+      return;
+    }
+    if (msg.cmd === 'debuggerRestored' && msg.runToken === state.runToken && state.running && !state.paused) {
+      state.diagnostics.attachMs = msg.attachMs;
+      state.diagnostics.waitReason = null;
+      state.statusText = I18N.t('status_search');
+      state.lastError = null;
+      wakeEngine();
+      queueStatusPublish(true);
     }
   });
 
@@ -1043,7 +1076,7 @@
     }
 
     for (let attemptNo = 0; attemptNo < 2; attemptNo++) {
-      while (state.pending.size >= MAX_PENDING_REQUESTS && engineAlive(myGen)) {
+      while ((activeRequests() >= MAX_PENDING_REQUESTS || state.pending.size >= MAX_TRACKED_REQUESTS) && engineAlive(myGen)) {
         state.diagnostics.waitReason = 'network';
         state.phase = 'request_pending';
         state.statusText = I18N.t('status_confirming');
@@ -1058,10 +1091,8 @@
         if (!engineAlive(myGen)) return false;
         const fresh = findLikeTargets().find((item) => item.id === target.id);
         if (!fresh) {
-          const reason = I18N.t('err_unconfirmed');
-          autoPause(reason);
-          state.lastError = reason;
-          return false;
+          deferUnconfirmed(target);
+          return true;
         }
         target = fresh;
       }
@@ -1085,12 +1116,12 @@
       lastAlreadyToastTs = 0;
       state.attempt = { id: attemptId, cardId: target.id, number: attemptNo + 1 };
       const armed = armAttempt(attemptId, target.id);
-      if (!(await armed.ready)) {
+      const ready = await armed.ready;
+      if (!engineAlive(myGen)) { cancelAttempt(attemptId); return false; }
+      if (!ready) {
         cancelAttempt(attemptId);
-        const reason = I18N.t('err_unconfirmed');
-        autoPause(reason);
-        state.lastError = reason;
-        return false;
+        deferUnconfirmed(target);
+        return true;
       }
       updateQueue(target, 'sending');
       const click = await trustedClickAt(target.btn, { cardId: target.id }, myGen);
@@ -1105,10 +1136,9 @@
         updateQueue(target, 'error');
         cancelAttempt(attemptId);
         if (click && click.blocked && attemptNo === 0) continue;
-        const reason = I18N.t('err_click', { err: (click && click.error) || '?' });
-        autoPause(reason);
-        state.lastError = reason;
-        return false;
+        if (click && click.blocked) { state.queue.delete(target.id); return true; }
+        deferUnconfirmed(target);
+        return true;
       }
 
       const requestState = await armed.request;
@@ -1135,7 +1165,7 @@
         return true;
       }
       const alreadyPhrases = textPhrases('alreadyLikedPhrases', ['Лайк уже был!', 'Лайк уже был', 'Already liked', 'Like already sent']);
-      if (outcome.phase === 'already' || lastAlreadyToastTs > Date.now() - 8500 || visiblePhrase(alreadyPhrases)) {
+      if (outcome.phase !== 'blocked' && ![401, 403, 429].includes(Number(outcome.status)) && (outcome.phase === 'already' || lastAlreadyToastTs > Date.now() - 8500 || visiblePhrase(alreadyPhrases))) {
         updateQueue(target, 'already');
         state.handledIds.add(target.id);
         markLiked(target.id, 'already');
@@ -1151,15 +1181,11 @@
         state.lastError = reason;
         return false;
       }
-      if ((outcome.phase === 'no_request' || outcome.phase === 'network_error' || outcome.phase === 'timeout' || Number(outcome.status) >= 500) && attemptNo === 0) continue;
-      updateQueue(target, 'error');
-      const reason = I18N.t('err_unconfirmed');
-      autoPause(reason);
-      state.lastError = reason;
-      return false;
+      deferUnconfirmed(target);
+      return true;
     }
-    autoPause(I18N.t('err_unconfirmed'));
-    return false;
+    deferUnconfirmed(target);
+    return true;
   }
 
   function bumpCounters() {
@@ -1176,7 +1202,7 @@
     const cap = state.cfg.dailyCap | 0;
     if (!cap) return false;
     if (state.counters.day !== todayStr()) return false;
-    return state.counters.today + state.pending.size >= cap;
+    return state.counters.today + state.pending.size + state.uncertainIds.size >= cap;
   }
 
   function modeLabel() {
@@ -1200,7 +1226,7 @@
       if (captchaVisible()) { autoPause(I18N.t('err_captcha')); break; }
       if (capReached()) {
         if (state.pending.size) { state.phase = 'request_pending'; state.diagnostics.waitReason = 'network'; await waitForChange(8500); continue; }
-        state.phase = 'cap_reached'; state.statusText = I18N.t('status_cap'); state.running = false; clearWait(); break;
+        state.phase = 'cap_reached'; state.statusText = I18N.t(state.uncertainIds.size ? 'status_cap_uncertain' : 'status_cap'); state.running = false; clearWait(); break;
       }
 
       if (!(await restoreFeed(myGen))) break;
@@ -1237,8 +1263,7 @@
         await likeOne(t, myGen);
       } catch (e) {
         console.warn(LOG, 'like error', e);
-        state.lastError = I18N.t('err_unconfirmed');
-        autoPause(state.lastError);
+        if (engineAlive(myGen)) deferUnconfirmed(t);
       }
       if (!engineAlive(myGen)) break;
 
@@ -1263,6 +1288,7 @@
     if (!resume) {
       state.queue.clear();
       state.handledIds.clear();
+      state.uncertainIds.clear();
       state.counters.session = 0;
       state.startedAt = Date.now();
       lastLikeStart = null;
@@ -1309,6 +1335,12 @@
       if (state.paused) state.phase = 'paused';
       else if (state.phase !== 'cap_reached') state.phase = 'stopped';
       state.currentMode = null;
+      if (state.paused) {
+        for (const pending of state.pending.values()) {
+          state.uncertainIds.add(pending.id);
+          state.handledIds.add(pending.id);
+        }
+      }
       cancelAllAttempts();
       clearWait();
       detachDebugger();

@@ -9,8 +9,13 @@ const event = () => { const listeners = []; return { addListener: fn => listener
 
 function clock() {
   let now = 0, serial = 0;
+  const epoch = Date.now();
   const timers = new Map();
   return {
+    Date: class extends Date {
+      constructor(...args) { super(...(args.length ? args : [epoch + now])); }
+      static now() { return epoch + now; }
+    },
     performance: { now: () => now },
     setTimeout(fn, delay = 0) { const id = ++serial; timers.set(id, { fn, at: now + Math.max(0, delay) }); return id; },
     clearTimeout(id) { timers.delete(id); },
@@ -33,15 +38,16 @@ function worker(options = {}) {
   let attachCallback, commandCallback, failRelease = options.failRelease;
   const chrome = {
     runtime,
-    storage: { local: { set: (v, cb) => { Object.assign(stored, v); cb?.(); } }, session: { get: (_, cb) => cb({}), set() {} } },
+    storage: { local: { set: (v, cb) => { Object.assign(stored, v); cb?.(); } }, session: { get: (_, cb) => cb(options.sessionData || {}), set() {} } },
     tabs: { query: (_, cb) => cb([{ id: 7, url: 'https://pure.app/app/ru/feed' }]), onRemoved: event(),
       sendMessage: (id, msg, cb) => { tabMessages.push(msg); cb?.({ onFeed: true, phase: msg.cmd === 'stop' ? 'stopped' : 'searching', running: msg.cmd !== 'stop', runToken: msg.runToken, session: 5 }); } },
     action: { setBadgeText() {}, setBadgeBackgroundColor() {} },
     debugger: { onEvent: event(), onDetach: event(),
-      attach: (_, version, cb) => { commands.push('attach'); if (options.slowAttach) attachCallback = cb; else cb(); },
+      attach: (_, version, cb) => { commands.push('attach'); options.disconnectWithoutEvent = false; if (options.alreadyAttached) { runtime.lastError = { message: 'Another debugger is already attached to this tab' }; cb(); runtime.lastError = null; return; } if (options.attachFailures > 0) { options.attachFailures--; runtime.lastError = { message: 'connection unavailable' }; cb(); runtime.lastError = null; } else if (options.slowAttach) attachCallback = cb; else cb(); },
       detach: (_, cb) => { commands.push('detach'); cb(); },
       sendCommand: (_, method, params, cb) => {
         commands.push({ method, ...params });
+        if (options.disconnectWithoutEvent) { runtime.lastError = { message: 'Debugger is not attached' }; cb(); runtime.lastError = null; return; }
         if (options.holdCommand && params.type === options.holdCommand) { commandCallback = cb; return; }
         if (params.type === 'mousePressed' && options.failPress || params.type === 'mouseReleased' && failRelease) {
           failRelease = false; runtime.lastError = { message: 'input failed' }; cb(); runtime.lastError = null; return;
@@ -229,8 +235,9 @@ function content(options = {}) {
       if (!guard.ok) { cb({ ok: false, blocked: true, error: guard.reason }); return; }
       clicks.push({ at: time.performance.now(), id: msg.expected.cardId });
       const attemptId = armedId;
-      emit({ cmd: 'network.likeResult', runToken: msg.runToken, attemptId, phase: 'request_pending' });
-      time.setTimeout(() => emit({ cmd: 'network.likeResult', runToken: msg.runToken, attemptId, phase: options.blocked ? 'blocked' : 'confirmed', status: options.blocked ? 429 : 201 }), options.networkMs || 0);
+      const request = () => { if (!options.noRequest) emit({ cmd: 'network.likeResult', runToken: msg.runToken, attemptId, phase: 'request_pending' }); };
+      if (options.requestMs) time.setTimeout(request, options.requestMs); else request();
+      if (!options.noResponse) time.setTimeout(() => emit({ cmd: 'network.likeResult', runToken: msg.runToken, attemptId, phase: options.blocked ? 'blocked' : options.failed ? 'network_error' : 'confirmed', status: (options.blocked === true ? 429 : options.blocked) || (options.failed ? 0 : 201) }), (options.requestMs || 0) + (options.networkMs || 0));
       cb({ ok: true, ageMs: 0 }); return;
     }
     if (msg.cmd === 'trustedWheel') { wheels.push(time.performance.now()); fixture.list.scrollTop += msg.deltaY; observers.forEach(o => o.cb([])); }
@@ -441,4 +448,166 @@ test('content initialization migrates valid legacy history and preserves totals 
   assert.equal(c.saved.cfg.customCity, 'Tbilisi'); assert.equal(c.saved.cfg.distance, 'custom');
   assert.equal(c.saved.likedMapV3.recent.outcome, 'confirmed');
   assert.equal('expired' in c.saved.likedMapV3, false);
+});
+
+test('unexpected detach reconnects once without starting a new session and retains late confirmations', async () => {
+  const w = worker(); const run = await w.message({ cmd: 'run.start' });
+  await w.message({ cmd: 'attempt.arm', attemptId: 'slow', cardId: 'card0', runToken: run.runId }, true);
+  w.chrome.debugger.onEvent.fire({ tabId: 7 }, 'Network.requestWillBeSent', { requestId: 'slow-r', request: { method: 'POST', url: 'https://pure.app/users/card0/reactions/sent/likes' } });
+  w.chrome.debugger.onDetach.fire({ tabId: 7 }, 'canceled_by_user');
+  w.chrome.debugger.onDetach.fire({ tabId: 7 }, 'canceled_by_user');
+  await flush();
+  assert.equal(w.commands.filter(c => c === 'attach').length, 2);
+  assert.equal(w.tabMessages.filter(m => m.cmd === 'start').length, 1);
+  assert.ok(w.tabMessages.some(m => m.cmd === 'debuggerRestored' && m.runToken === run.runId));
+  await w.time.tick(45000);
+  w.chrome.debugger.onEvent.fire({ tabId: 7 }, 'Network.responseReceived', { requestId: 'slow-r', response: { status: 201 } });
+  assert.ok(w.tabMessages.some(m => m.attemptId === 'slow' && m.phase === 'confirmed'));
+  assert.equal((await w.message({ cmd: 'run.status' })).runId, run.runId);
+});
+
+test('failed reconnect retries automatically; queued input waits and Stop cancels retries', async () => {
+  const options = {}; const w = worker(options); const run = await w.message({ cmd: 'run.start' });
+  options.attachFailures = 2;
+  w.chrome.debugger.onDetach.fire({ tabId: 7 });
+  const click = w.message({ cmd: 'trustedClick', runToken: run.runId, expected: { cardId: 'card0' } }, true);
+  await w.time.tick(749);
+  assert.equal(w.commands.some(c => c.type === 'mousePressed'), false);
+  await w.time.tick(1); assert.equal((await click).ok, true);
+  assert.equal(w.commands.filter(c => c === 'attach').length, 4);
+  options.attachFailures = 20;
+  w.chrome.debugger.onDetach.fire({ tabId: 7 }); await flush();
+  const queued = w.message({ cmd: 'trustedClick', runToken: run.runId }, true);
+  const stopped = w.message({ cmd: 'run.stop' });
+  await Promise.all([queued, stopped]);
+  const count = w.commands.length;
+  await w.time.tick(60000);
+  assert.equal(w.commands.length, count);
+});
+
+test('Stop during recovery attachment prevents all later input', async () => {
+  const options = {}; const w = worker(options); const run = await w.message({ cmd: 'run.start' });
+  options.slowAttach = true;
+  w.chrome.debugger.onDetach.fire({ tabId: 7 }); await flush();
+  const input = w.message({ cmd: 'trustedClick', runToken: run.runId }, true);
+  const stop = w.message({ cmd: 'run.stop' }); await flush();
+  w.finishAttach(); await Promise.all([input, stop]);
+  assert.equal(w.commands.some(c => c.type === 'mousePressed'), false);
+  assert.equal(w.commands.at(-1), 'detach');
+});
+
+test('very slow HTTP results remain correlated, count once, and do not pause the engine', async () => {
+  const c = content({ networkMs: 45000, count: 3 });
+  await c.message({ cmd: 'start', cfg: { pacingSchemaVersion: 4, intervalMs: 60, autoFilters: false, dailyCap: 3 }, runToken: 1 });
+  await c.time.tick(15000);
+  let status = await c.message({ cmd: 'getStatus' });
+  assert.equal(c.clicks.length, 3); assert.equal(status.paused, false); assert.equal(status.pending, 3); assert.equal(status.session, 0);
+  await c.time.tick(31000);
+  status = await c.message({ cmd: 'getStatus' });
+  assert.equal(status.session, 3); assert.equal(status.paused, false); assert.equal(c.clicks.length, 3);
+  await c.message({ cmd: 'stop' });
+});
+
+test('slow slots release after 30s without discarding responses or producing a catch-up burst', async () => {
+  const c = content({ count: 40, networkMs: 45000 });
+  c.buttons.forEach((button, i) => { button.y = 80 + i * 10; });
+  await c.message({ cmd: 'start', cfg: { pacingSchemaVersion: 4, intervalMs: 60, autoFilters: false, dailyCap: 40 }, runToken: 1 });
+  await c.time.tick(29999); assert.equal(c.clicks.length, 32);
+  await c.time.tick(1); assert.equal(c.clicks.length, 33); assert.equal(c.clicks[32].at, 30000);
+  await c.time.tick(60); assert.equal(c.clicks.length, 34); assert.equal(c.clicks[33].at, 30060);
+  await c.time.tick(46000);
+  assert.equal((await c.message({ cmd: 'getStatus' })).session, 40);
+  assert.equal(new Set(c.clicks.map(c => c.id)).size, 40);
+  await c.message({ cmd: 'stop' });
+});
+
+test('delayed request creation does not retry the heart or pause', async () => {
+  const c = content({ count: 2, requestMs: 4000, networkMs: 1000 });
+  await c.message({ cmd: 'start', cfg: { pacingSchemaVersion: 4, intervalMs: 60, autoFilters: false, dailyCap: 2 }, runToken: 1 });
+  await c.time.tick(10000);
+  assert.equal(c.clicks.length, 2); assert.equal((await c.message({ cmd: 'getStatus' })).session, 2);
+  await c.message({ cmd: 'stop' });
+});
+
+test('individual network failures continue with other profiles without repeating uncertain likes', async () => {
+  const c = content({ count: 3, failed: true });
+  await c.message({ cmd: 'start', cfg: { pacingSchemaVersion: 4, intervalMs: 60, autoFilters: false, dailyCap: 0 }, runToken: 1 });
+  await c.time.tick(20000);
+  const status = await c.message({ cmd: 'getStatus' });
+  assert.equal(c.clicks.length, 3); assert.equal(new Set(c.clicks.map(c => c.id)).size, 3);
+  assert.equal(status.running, true); assert.equal(status.paused, false); assert.equal(status.session, 0);
+  await c.message({ cmd: 'stop' });
+});
+
+test('missing responses expire without a session pause and retain daily-limit reservations', async () => {
+  const c = content({ count: 4, noResponse: true });
+  await c.message({ cmd: 'start', cfg: { pacingSchemaVersion: 4, intervalMs: 60, autoFilters: false, dailyCap: 3 }, runToken: 1 });
+  await c.time.tick(301000);
+  const status = await c.message({ cmd: 'getStatus' });
+  assert.equal(c.clicks.length, 3); assert.equal(status.session, 0); assert.equal(status.paused, false); assert.equal(status.phase, 'cap_reached');
+  await c.message({ cmd: 'stop' });
+});
+
+test('content reconnection preserves its generation, in-flight results and completed totals', async () => {
+  const c = content({ count: 3, networkMs: 1000 });
+  await c.message({ cmd: 'start', cfg: { pacingSchemaVersion: 4, intervalMs: 2000, autoFilters: false, dailyCap: 3 }, runToken: 1 });
+  await c.time.tick(1001);
+  c.emit({ cmd: 'debuggerLost', runToken: 1 });
+  assert.equal((await c.message({ cmd: 'getStatus' })).paused, false);
+  c.emit({ cmd: 'debuggerRestored', runToken: 1, attachMs: 12 });
+  await c.time.tick(5000);
+  const status = await c.message({ cmd: 'getStatus' });
+  assert.equal(status.session, 3); assert.equal(status.runToken, 1); assert.equal(status.diagnostics.attachMs, 12);
+  assert.equal(c.clicks.length, 3);
+  await c.message({ cmd: 'stop' });
+});
+
+test('restored worker reclaims its existing debugger without restarting content', async () => {
+  const w = worker({ alreadyAttached: true, sessionData: { pureRun: { tabId: 7, phase: 'running', runId: 12 } } });
+  await flush();
+  assert.ok(w.tabMessages.some(m => m.cmd === 'debuggerRestored' && m.runToken === 12));
+  assert.equal(w.tabMessages.some(m => m.cmd === 'start'), false);
+  assert.equal((await w.message({ cmd: 'trustedClick', runToken: 12, expected: { cardId: 'a' } }, true)).ok, true);
+  await w.message({ cmd: 'run.stop' });
+});
+
+test('lost debugger commands recover even without an onDetach event', async () => {
+  const options = {}; const w = worker(options); const run = await w.message({ cmd: 'run.start' });
+  options.disconnectWithoutEvent = true;
+  const first = await w.message({ cmd: 'trustedClick', runToken: run.runId }, true);
+  assert.equal(first.recoverable, true);
+  const next = w.message({ cmd: 'trustedClick', runToken: run.runId }, true);
+  await w.time.tick(250);
+  assert.equal((await next).ok, true);
+  assert.equal(w.commands.filter(c => c === 'attach').length, 2);
+  await w.message({ cmd: 'run.stop' });
+});
+
+test('a missing request proceeds to other profiles after its deadline without repeat clicks', async () => {
+  const c = content({ count: 3, noRequest: true, noResponse: true });
+  await c.message({ cmd: 'start', cfg: { pacingSchemaVersion: 4, intervalMs: 60, autoFilters: false, dailyCap: 0 }, runToken: 1 });
+  await c.time.tick(31000);
+  const status = await c.message({ cmd: 'getStatus' });
+  assert.equal(c.clicks.length, 3); assert.equal(status.running, true); assert.equal(status.paused, false);
+  assert.equal(new Set(c.clicks.map(c => c.id)).size, 3);
+  await c.message({ cmd: 'stop' });
+});
+
+for (const status of [401, 403]) test(`HTTP ${status} still pauses rather than recovering around authorization`, async () => {
+  const c = content({ blocked: status });
+  await c.message({ cmd: 'start', cfg: { pacingSchemaVersion: 4, intervalMs: 60, autoFilters: false }, runToken: 1 });
+  await c.time.tick(500);
+  assert.equal(c.clicks.length, 1); assert.equal((await c.message({ cmd: 'getStatus' })).paused, true);
+});
+
+test('detach during a press reconnects and releases before any subsequent click', async () => {
+  const options = { holdCommand: 'mousePressed' }; const w = worker(options); const run = await w.message({ cmd: 'run.start' });
+  const first = w.message({ cmd: 'trustedClick', runToken: run.runId }, true); await flush();
+  w.chrome.debugger.onDetach.fire({ tabId: 7 }); await flush();
+  assert.ok(w.commands.some(c => c.type === 'mouseReleased'));
+  options.holdCommand = null; w.finishCommand(); await first;
+  assert.equal((await w.message({ cmd: 'trustedClick', runToken: run.runId }, true)).ok, true);
+  const types = w.commands.filter(c => c.method === 'Input.dispatchMouseEvent').map(c => c.type);
+  assert.ok(types.indexOf('mouseReleased') < types.lastIndexOf('mousePressed'));
+  await w.message({ cmd: 'run.stop' });
 });

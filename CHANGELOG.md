@@ -2,6 +2,10 @@
 
 ## 4.0.0 — 2026-10-16
 
+- Reconnect unexpected debugger disconnects without restarting the session; cancel recovery on Stop.
+- Track delayed confirmations for up to five minutes, release slow active slots after 30 seconds, and continue after isolated unconfirmed likes without clicking uncertain profiles twice.
+- Reserve daily-limit capacity for uncertain outcomes and preserve pauses for CAPTCHA/401/403/429.
+
 - Attach debugging during startup; serialize input and guarantee release before detaching.
 - Validate each heart against one profile and the current hit target. Ignore match banners and recover from an open chat.
 - Replace random delay ranges with exact like/scroll intervals, sliders and quick values. Use event-driven progress and a bounded request queue without catch-up bursts.

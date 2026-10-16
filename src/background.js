@@ -14,7 +14,8 @@
 
   const LOG = '[PureLiker/bg]';
   const LIKE_URL = /\/users\/[^/]+\/reactions\/sent\/likes(?:[/?#]|$)/i;
-  const REQUEST_TTL = 8000;
+  const REQUEST_TTL = 300000;
+  const recovering = new Map();
   const attached = new Set();
   const armed = new Map();
   const requests = new Map();
@@ -143,7 +144,10 @@
         if (data && data.pureRun && typeof data.pureRun === 'object') {
           if (controlVersion) return;
           run = Object.assign(run, data.pureRun);
-          if (run.phase === 'running' || run.phase === 'waiting') run.phase = 'recovering';
+          if (run.phase === 'running' || run.phase === 'waiting') {
+            run.phase = 'running';
+            recoverConnection(run.tabId);
+          }
         }
       });
     } catch (e) {}
@@ -206,7 +210,8 @@
     const task = (async () => {
       const started = performance.now();
       await new Promise((resolve, reject) => chrome.debugger.attach({ tabId }, '1.3', () => {
-        if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message));
+        const error = chrome.runtime.lastError;
+        if (error && !/already attached/i.test(error.message)) reject(new Error(error.message));
         else { attached.add(tabId); resolve(); }
       }));
       try { await cmd(tabId, 'Network.enable'); }
@@ -259,11 +264,57 @@
     const task = (inputs.get(tabId) || Promise.resolve()).catch(() => {}).then(async () => {
       if (!inputAllowed(tabId, token)) return { ok: false, error: 'cancelled' };
       const alive = () => inputAllowed(tabId, token);
-      return action(alive);
+      if (recovering.has(tabId)) await recovering.get(tabId).task;
+      if (!alive()) return { ok: false, error: 'cancelled' };
+      try { return await action(alive); }
+      catch (error) {
+        if (alive()) recoverConnection(tabId);
+        return { ok: false, recoverable: true, error: String(error.message || error) };
+      }
     });
     inputs.set(tabId, task);
     task.then(() => { if (inputs.get(tabId) === task) inputs.delete(tabId); }, () => { if (inputs.get(tabId) === task) inputs.delete(tabId); });
     return task;
+  }
+
+  function recoverConnection(tabId) {
+    if (recovering.has(tabId)) return recovering.get(tabId).task;
+    const token = run.runId, version = controlVersion;
+    const alive = () => inputAllowed(tabId, token) && version === controlVersion;
+    const entry = { task: null, wake: null, timer: null };
+    entry.task = (async () => {
+      await sendTab(tabId, { cmd: 'debuggerLost', runToken: token });
+      let failures = 0;
+      while (alive()) {
+        try {
+          if (attached.has(tabId)) await cmd(tabId, 'Network.enable');
+          else await attach(tabId);
+          if (!alive()) return;
+          await releaseMouse(tabId);
+          await sendTab(tabId, { cmd: 'debuggerRestored', runToken: token, attachMs });
+          return;
+        } catch (error) {
+          attached.delete(tabId);
+          if (!alive()) return;
+          await sendTab(tabId, { cmd: 'debuggerLost', runToken: token, error: String(error.message || error) });
+          await new Promise(resolve => {
+            entry.wake = resolve;
+            entry.timer = setTimeout(resolve, Math.min(5000, 250 * 2 ** Math.min(failures++, 5)));
+          });
+          entry.wake = null;
+        }
+      }
+    })();
+    recovering.set(tabId, entry);
+    entry.task.finally(() => { if (recovering.get(tabId) === entry) recovering.delete(tabId); });
+    return entry.task;
+  }
+
+  function cancelRecovery(tabId) {
+    const entry = recovering.get(tabId);
+    if (!entry) return;
+    clearTimeout(entry.timer);
+    if (entry.wake) entry.wake();
   }
 
   async function guardedClick(tabId, expected, alive) {
@@ -381,6 +432,7 @@
   function stopRun() {
     if (stopTask) return stopTask;
     ++controlVersion;
+    cancelRecovery(run.tabId);
     run.phase = 'stopping';
     const task = finishStop();
     stopTask = task;
@@ -416,14 +468,15 @@
 
   chrome.debugger.onEvent.addListener((source, method, params) => {
     const tabId = source && source.tabId;
-    if (tabId == null) return;
+    if (tabId == null || run.tabId !== tabId || run.phase !== 'running') return;
+    pruneRequests(tabId);
     const map = requestMap(tabId);
     if (method === 'Network.requestWillBeSent') {
       const req = params && params.request;
       const url = String((req && req.url) || '');
       if (!req || String(req.method || '').toUpperCase() !== 'POST' || !LIKE_URL.test(url)) return;
       const attempt = armed.get(tabId);
-      if (!attempt || Date.now() - attempt.armedAt > REQUEST_TTL) return;
+      if (!attempt || Date.now() - attempt.armedAt > 10000) return;
       armed.delete(tabId);
       map.set(params.requestId, Object.assign({}, attempt, { requestId: params.requestId, startedAt: Date.now(), url }));
       sendLikeEvent(tabId, { attemptId: attempt.attemptId, phase: 'request_pending', status: 0, url });
@@ -435,7 +488,7 @@
       const status = Number(params.response && params.response.status) || 0;
       map.delete(params.requestId);
       const blocked = status === 401 || status === 403 || status === 429;
-      sendLikeEvent(tabId, { attemptId: item.attemptId, phase: status >= 200 && status < 300 ? 'confirmed' : blocked ? 'blocked' : 'rejected', status, url: item.url, blocked });
+      sendLikeEvent(tabId, { runToken: item.runToken, attemptId: item.attemptId, phase: status >= 200 && status < 300 ? 'confirmed' : blocked ? 'blocked' : 'rejected', status, url: item.url, blocked });
       pruneRequests(tabId);
       return;
     }
@@ -443,7 +496,7 @@
       const item = map.get(params.requestId);
       if (!item) return;
       map.delete(params.requestId);
-      sendLikeEvent(tabId, { attemptId: item.attemptId, phase: 'network_error', status: 0, errorText: params.errorText || '' });
+      sendLikeEvent(tabId, { runToken: item.runToken, attemptId: item.attemptId, phase: 'network_error', status: 0, errorText: params.errorText || '' });
       pruneRequests(tabId);
     }
   });
@@ -453,13 +506,8 @@
     if (tabId == null) return;
     attached.delete(tabId);
     armed.delete(tabId);
-    requests.delete(tabId);
-    if (run.tabId === tabId && run.phase === 'running') {
-      run.phase = 'paused';
-      run.lastError = 'debugger_lost';
-      persistRun();
-      sendTab(tabId, { cmd: 'debuggerLost', runToken: run.runId });
-    }
+    // Keep in-flight correlations: a late response may arrive after reconnect.
+    if (run.tabId === tabId && run.phase === 'running' && !disconnecting.has(tabId)) recoverConnection(tabId);
   });
 
   chrome.tabs.onRemoved.addListener((tabId) => {
@@ -467,6 +515,7 @@
     armed.delete(tabId);
     requests.delete(tabId);
     if (run.tabId === tabId) {
+      cancelRecovery(tabId);
       run = { tabId: null, phase: 'stopped', runId: run.runId + 1, startedAt: null, lastError: 'tab_closed', lastStatus: run.lastStatus || null };
       persistRun();
       broadcastStatus(Object.assign(stoppedStatus(), { lastError: 'tab_closed', statusText: 'tab closed' }));
@@ -511,11 +560,18 @@
     }
     if (msg.cmd === 'attempt.arm') {
       if (tabId == null) { sendResponse({ ok: false, error: 'no_tab' }); return; }
-      armed.set(tabId, { attemptId: String(msg.attemptId || ''), cardId: String(msg.cardId || ''), armedAt: Date.now() });
-      sendResponse({ ok: true });
-      return;
+      (async () => {
+        if (recovering.has(tabId)) await recovering.get(tabId).task;
+        if (!inputAllowed(tabId, msg.runToken)) return { ok: false, error: 'cancelled' };
+        armed.set(tabId, { attemptId: String(msg.attemptId || ''), cardId: String(msg.cardId || ''), runToken: msg.runToken, armedAt: Date.now() });
+        return { ok: true };
+      })().then(sendResponse);
+      return true;
     }
-    if (msg.cmd === 'attempt.cancel') { if (tabId != null) armed.delete(tabId); sendResponse({ ok: true }); return; }
+    if (msg.cmd === 'attempt.cancel') {
+      if (armed.get(tabId)?.attemptId === msg.attemptId) armed.delete(tabId);
+      sendResponse({ ok: true }); return;
+    }
     if (msg.cmd === 'trustedClick') {
       if (tabId == null) { sendResponse({ ok: false, error: 'no_tab' }); return; }
       queueInput(tabId, msg.runToken, alive => guardedClick(tabId, msg.expected || {}, alive)).then(sendResponse, (e) => sendResponse({ ok: false, error: String(e && e.message || e) }));
@@ -537,6 +593,7 @@
     }
     if (msg.cmd === 'detachDebugger') {
       if (run.phase !== 'stopping') run.phase = msg.paused ? 'paused' : 'stopped';
+      cancelRecovery(tabId);
       detach(tabId).then(() => sendResponse({ ok: true }), error => sendResponse({ ok: false, error: String(error) })); return true;
     }
   });

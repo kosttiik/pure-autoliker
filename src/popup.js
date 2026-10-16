@@ -184,6 +184,7 @@
   }
 
   function phaseDetail(st) {
+    if (st.diagnostics?.waitReason === 'connection') return I.t('status_reconnecting');
     if (st.lastError) return I.t(st.lastError) === st.lastError ? st.lastError : I.t(st.lastError);
     if (st.filterNote && st.filterNote.text && (!st.lastEvent || ['setting_location', 'starting'].includes(st.phase))) return st.filterNote.text;
     if (st.pending) return I.t('status_detail_pending', { count: st.pending });
@@ -194,6 +195,7 @@
   }
 
   function localizedStatus(st, phase, noFeed) {
+    if (st.diagnostics?.waitReason === 'connection') return I.t('status_reconnecting');
     if (noFeed) return I.t('open_feed');
     if (phase === 'paused') return I.t('status_paused');
     const raw = String(st.statusText || '').trim();
