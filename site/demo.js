@@ -4,7 +4,22 @@
   const lang = params.get('lang') === 'en' ? 'en' : 'ru';
   window.__PURE_DEMO_LANG__ = lang;
   const saved = { popupCompact: params.get('compact') === '1', cfg: { pacingSchemaVersion: 4, intervalMs: 1000, scrollIntervalMs: 600 } };
-  const reportSize = () => parent.postMessage({ type: 'pure-demo-size', width: saved.popupCompact ? 380 : 800 }, location.origin);
+  let animateSize = false, switchTimer, switchFrame;
+  const reportSize = () => {
+    parent.postMessage({ type: 'pure-demo-size', width: saved.popupCompact ? 380 : 800, animate: animateSize }, location.origin);
+    animateSize = false;
+  };
+  window.__PURE_DEMO_TRANSITION__ = (commit, event) => {
+    clearTimeout(switchTimer); cancelAnimationFrame(switchFrame);
+    const app = document.querySelector('.app');
+    const animate = event.detail !== 0 && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+    app.classList.toggle('demo-switching', animate);
+    if (!animate) { animateSize = false; commit(); return; }
+    switchTimer = setTimeout(() => {
+      animateSize = true; commit();
+      switchFrame = requestAnimationFrame(() => app.classList.remove('demo-switching'));
+    }, 100);
+  };
   const listeners = new Set();
   const state = { ok: true, onFeed: true, running: false, paused: false, phase: 'stopped', session: 0, today: 0, total: 0, queue: [], seq: 0 };
   const descriptions = lang === 'en'

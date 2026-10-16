@@ -1,0 +1,4 @@
+html,body{background:transparent}
+.app{background:var(--paper);border-radius:12px;transition:opacity 150ms var(--ease-out),transform 150ms var(--ease-out)}
+.app.demo-switching{opacity:0;transform:translateY(6px);transition-duration:100ms}
+@media(prefers-reduced-motion:reduce){.app,.app.demo-switching{transition:none;transform:none}}

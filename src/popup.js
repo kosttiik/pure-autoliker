@@ -353,14 +353,19 @@
   }
   $('queuePrev').addEventListener('click', () => { queuePage--; renderQueue(lastSnapshot?.queue || []); });
   $('queueNext').addEventListener('click', () => { queuePage++; renderQueue(lastSnapshot?.queue || []); });
+  let compactRequested = false;
   function setCompact(compact) {
+    compactRequested = compact;
     document.documentElement.classList.toggle('compact', compact);
     $('compactToggle').innerHTML = iconMarkup(compact ? 'arrows-out-simple' : 'arrows-in-simple') + '<span>' + I.t(compact ? 'full_mode' : 'compact_mode') + '</span>';
     if (lastSnapshot) requestAnimationFrame(() => renderQueue(lastSnapshot.queue || []));
   }
-  $('compactToggle').addEventListener('click', () => {
-    const compact = !document.documentElement.classList.contains('compact');
-    setCompact(compact); chrome.storage.local.set({ popupCompact: compact });
+  $('compactToggle').addEventListener('click', event => {
+    compactRequested = !compactRequested;
+    const compact = compactRequested;
+    const commit = () => { setCompact(compact); chrome.storage.local.set({ popupCompact: compact }); };
+    if (window.__PURE_DEMO_TRANSITION__) window.__PURE_DEMO_TRANSITION__(commit, event);
+    else commit();
   });
   chrome.storage.local.get(['popupCompact'], data => setCompact(data.popupCompact === true));
 

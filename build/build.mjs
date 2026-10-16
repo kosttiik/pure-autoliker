@@ -30,6 +30,6 @@ for (const file of ["popup.html", "popup.css", "popup.js", "config.js", "i18n.js
   cpSync(join(root, "src", file), join(DEMO, file), { recursive: true });
 }
 const popup = readFileSync(join(DEMO, "popup.html"), "utf8");
-writeFileSync(join(DEMO, "popup.html"), popup.replace('<script src="config.js">', '<script src="demo.js"></script><script src="config.js">'));
-cpSync(join(SRC, "demo.js"), join(DEMO, "demo.js"));
+writeFileSync(join(DEMO, "popup.html"), popup.replace('</head>', '<link rel="stylesheet" href="demo.css"></head>').replace('<script src="config.js">', '<script src="demo.js"></script><script src="config.js">'));
+for (const file of ["demo.js", "demo.css"]) cpSync(join(SRC, file), join(DEMO, file));
 console.log("built dist/ with shared extension components");

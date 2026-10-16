@@ -39,8 +39,15 @@
   ru.compact_alt = 'Компактное окно Pure Auto-Liker со счётчиками и очередью лайков';
   const demos = [...document.querySelectorAll('.extension-demo')];
   const resizeDemo = wrapper => {
-    wrapper.style.setProperty('--demo-scale', wrapper.clientWidth / Number(wrapper.dataset.width));
-    wrapper.style.setProperty('--demo-ratio', wrapper.dataset.width + '/' + wrapper.dataset.height);
+    const frame = wrapper.querySelector('iframe');
+    const mobileHero = wrapper.closest('.hero-screen') && matchMedia('(max-width: 600px)').matches;
+    const baseWidth = mobileHero ? 380 : Number(wrapper.dataset.width);
+    const baseHeight = mobileHero ? 440 : Number(wrapper.dataset.height);
+    const scale = Math.min(1, wrapper.clientWidth / baseWidth, wrapper.clientHeight / baseHeight,
+      wrapper.clientWidth / frame.width, wrapper.clientHeight / frame.height);
+    const x = (wrapper.clientWidth - frame.width * scale) / 2;
+    const y = (wrapper.clientHeight - frame.height * scale) / 2;
+    frame.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
   };
   const observer = new ResizeObserver(entries => entries.forEach(entry => resizeDemo(entry.target)));
   demos.forEach(wrapper => observer.observe(wrapper));
@@ -48,9 +55,14 @@
     if (event.origin !== location.origin || event.data?.type !== 'pure-demo-size') return;
     const wrapper = demos.find(item => item.querySelector('iframe').contentWindow === event.source);
     if (!wrapper || ![380, 800].includes(event.data.width)) return;
-    wrapper.dataset.width = event.data.width; wrapper.dataset.height = event.data.width === 380 ? 440 : 600;
-    const frame = wrapper.querySelector('iframe'); frame.width = wrapper.dataset.width; frame.height = wrapper.dataset.height;
+    const frame = wrapper.querySelector('iframe');
+    const animate = frame.dataset.ready && event.data.animate === true && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+    clearTimeout(frame.motionTimer);
+    frame.style.transition = animate ? 'transform 150ms var(--ease-in-out)' : 'none';
+    frame.width = event.data.width; frame.height = event.data.width === 380 ? 440 : 600;
+    frame.dataset.ready = 'true';
     resizeDemo(wrapper);
+    if (animate) frame.motionTimer = setTimeout(() => { frame.style.transition = 'none'; }, 150);
   });
   let motion;
   function animate() {
