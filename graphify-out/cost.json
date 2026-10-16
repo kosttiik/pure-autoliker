@@ -1,0 +1,13 @@
+{
+  "runs": [
+    {
+      "date": "2026-10-16T13:15:25.519326+00:00",
+      "input_tokens": null,
+      "output_tokens": null,
+      "files": 20
+    }
+  ],
+  "total_input_tokens": null,
+  "total_output_tokens": null,
+  "note": "Agent API did not expose token usage."
+}

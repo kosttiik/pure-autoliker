@@ -24,4 +24,12 @@ writeFileSync(join(OUT, "styles.css"), css);
 writeFileSync(join(OUT, "index.html"), html);
 writeFileSync(join(OUT, "app.js"), js);
 
-console.log("built dist/ (comments stripped)");
+// The website uses the same HTML, CSS and behavior as the extension.
+const DEMO = join(OUT, "demo");
+for (const file of ["popup.html", "popup.css", "popup.js", "config.js", "i18n.js", "fonts", "assets", "vendor"]) {
+  cpSync(join(root, "src", file), join(DEMO, file), { recursive: true });
+}
+const popup = readFileSync(join(DEMO, "popup.html"), "utf8");
+writeFileSync(join(DEMO, "popup.html"), popup.replace('<script src="config.js">', '<script src="demo.js"></script><script src="config.js">'));
+cpSync(join(SRC, "demo.js"), join(DEMO, "demo.js"));
+console.log("built dist/ with shared extension components");

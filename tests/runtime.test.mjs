@@ -1,0 +1,444 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import { readFileSync } from 'node:fs';
+
+const source = name => readFileSync(new URL('../src/' + name, import.meta.url), 'utf8');
+const flush = async () => { for (let i = 0; i < 40; i++) await Promise.resolve(); };
+const event = () => { const listeners = []; return { addListener: fn => listeners.push(fn), fire: (...args) => listeners.forEach(fn => fn(...args)), listeners }; };
+
+function clock() {
+  let now = 0, serial = 0;
+  const timers = new Map();
+  return {
+    performance: { now: () => now },
+    setTimeout(fn, delay = 0) { const id = ++serial; timers.set(id, { fn, at: now + Math.max(0, delay) }); return id; },
+    clearTimeout(id) { timers.delete(id); },
+    async tick(ms) {
+      const end = now + ms;
+      for (;;) {
+        await flush();
+        const next = [...timers].filter(([, t]) => t.at <= end).sort((a, b) => a[1].at - b[1].at)[0];
+        if (!next) break;
+        timers.delete(next[0]); now = next[1].at; next[1].fn();
+      }
+      now = end; await flush();
+    }
+  };
+}
+
+function worker(options = {}) {
+  const time = clock(), commands = [], tabMessages = [], stored = {};
+  const runtime = { onMessage: event(), onConnect: event(), lastError: null };
+  let attachCallback, commandCallback, failRelease = options.failRelease;
+  const chrome = {
+    runtime,
+    storage: { local: { set: (v, cb) => { Object.assign(stored, v); cb?.(); } }, session: { get: (_, cb) => cb({}), set() {} } },
+    tabs: { query: (_, cb) => cb([{ id: 7, url: 'https://pure.app/app/ru/feed' }]), onRemoved: event(),
+      sendMessage: (id, msg, cb) => { tabMessages.push(msg); cb?.({ onFeed: true, phase: msg.cmd === 'stop' ? 'stopped' : 'searching', running: msg.cmd !== 'stop', runToken: msg.runToken, session: 5 }); } },
+    action: { setBadgeText() {}, setBadgeBackgroundColor() {} },
+    debugger: { onEvent: event(), onDetach: event(),
+      attach: (_, version, cb) => { commands.push('attach'); if (options.slowAttach) attachCallback = cb; else cb(); },
+      detach: (_, cb) => { commands.push('detach'); cb(); },
+      sendCommand: (_, method, params, cb) => {
+        commands.push({ method, ...params });
+        if (options.holdCommand && params.type === options.holdCommand) { commandCallback = cb; return; }
+        if (params.type === 'mousePressed' && options.failPress || params.type === 'mouseReleased' && failRelease) {
+          failRelease = false; runtime.lastError = { message: 'input failed' }; cb(); runtime.lastError = null; return;
+        }
+        if (method === 'Runtime.evaluate') cb({ result: { value: options.covered ? { ok: false, reason: 'covered' } : { ok: true, x: 51, y: 62 } } });
+        else cb({});
+      }
+    }
+  };
+  const context = vm.createContext({ chrome, console: { log() {} }, ...time });
+  context.importScripts = (...names) => names.forEach(name => vm.runInContext(source(name), context));
+  vm.runInContext(source('background.js'), context);
+  const message = (msg, fromTab = false) => new Promise(resolve => runtime.onMessage.listeners[0](msg, fromTab ? { tab: { id: 7 } } : {}, resolve));
+  return { message, commands, tabMessages, time, chrome, stored, finishAttach: () => attachCallback(), finishCommand: () => commandCallback({}) };
+}
+
+function config() {
+  const context = vm.createContext({});
+  vm.runInContext(source('config.js'), context);
+  return context.__PURE;
+}
+
+test('production config migrates pacing without touching independent counters/history', () => {
+  const pure = config();
+  assert.equal(pure.normalizeConfig().intervalMs, 1000);
+  for (const corrupt of [null, 'bad', [], 42]) assert.equal(pure.normalizeConfig(corrupt).intervalMs, 1000);
+  assert.equal(pure.normalizeConfig().scrollIntervalMs, 600);
+  const old = { instant: false, minDelay: 800, maxDelay: 1200, scrollPauseMin: 600, scrollPauseMax: 1400, distance: 'city_moscow', dailyCap: 50 };
+  const migrated = pure.normalizeConfig(old);
+  assert.equal(migrated.intervalMs, 1000); assert.equal(migrated.scrollIntervalMs, 1000);
+  assert.equal(migrated.distance, 'city_moscow'); assert.equal(migrated.dailyCap, 50);
+  assert.equal(pure.normalizeConfig({ ...old, instant: true }).intervalMs, 0);
+  assert.equal(old.minDelay, 800);
+  for (const value of [-1, NaN, Infinity, '', null, 'broken']) assert.equal(pure.normalizeConfig({ pacingSchemaVersion: 4, intervalMs: value }).intervalMs, 1000);
+});
+
+test('production monotonic scheduler has no catch-up burst or added delay', () => {
+  const { paceRemaining } = config();
+  for (const interval of [0, 350, 1000]) {
+    assert.equal(paceRemaining(null, interval, 50), 0);
+    assert.equal(paceRemaining(100, interval, 100), interval);
+    assert.equal(paceRemaining(100, interval, 100 + interval), 0);
+    assert.equal(paceRemaining(100, interval, 5000), 0);
+    assert.equal(paceRemaining(5000, interval, 5000), interval);
+  }
+});
+
+test('start connects once before starting content; duplicate start shares connection', async () => {
+  const w = worker({ slowAttach: true });
+  const first = w.message({ cmd: 'run.start' });
+  const duplicate = w.message({ cmd: 'run.start' });
+  await flush();
+  assert.equal(w.commands.filter(c => c === 'attach').length, 1);
+  assert.equal(w.tabMessages.filter(m => m.cmd === 'start').length, 0);
+  w.finishAttach(); await Promise.all([first, duplicate]);
+  assert.equal(w.tabMessages.filter(m => m.cmd === 'start').length, 1);
+  assert.equal(w.commands[1].method, 'Network.enable');
+});
+
+test('stop during attach prevents a late start and detaches afterwards', async () => {
+  const w = worker({ slowAttach: true });
+  const start = w.message({ cmd: 'run.start' }); await flush();
+  const stop = w.message({ cmd: 'run.stop' }); await flush();
+  w.finishAttach(); await Promise.all([start, stop]);
+  assert.equal(w.tabMessages.some(m => m.cmd === 'start'), false);
+  assert.equal(w.commands.at(-1), 'detach');
+});
+
+test('failed press still releases; a failed release is retried', async () => {
+  for (const options of [{ failPress: true }, { failRelease: true }]) {
+    const w = worker(options); const run = await w.message({ cmd: 'run.start' });
+    await w.message({ cmd: 'trustedClick', expected: { cardId: 'a' }, runToken: run.runId }, true);
+    const types = w.commands.filter(c => c.method === 'Input.dispatchMouseEvent').map(c => c.type);
+    assert.equal(types[1], 'mousePressed'); assert.equal(types[2], 'mouseReleased');
+    if (options.failRelease) assert.equal(types[3], 'mouseReleased');
+  }
+});
+
+test('stop waits for release and prevents another queued click', async () => {
+  const w = worker({ holdCommand: 'mousePressed' }); const run = await w.message({ cmd: 'run.start' });
+  const input = { cmd: 'trustedClick', expected: { cardId: 'a' }, runToken: run.runId };
+  const click = w.message(input, true); await flush();
+  const queued = w.message(input, true); const stop = w.message({ cmd: 'run.stop' }); await flush();
+  assert.equal(w.commands.includes('detach'), false);
+  w.finishCommand(); await Promise.all([click, queued, stop]);
+  assert.equal(w.commands.filter(c => c.type === 'mousePressed').length, 1);
+  assert.equal(w.commands.at(-2).type, 'mouseReleased'); assert.equal(w.commands.at(-1), 'detach');
+});
+
+test('covered target does not press; stale run token cannot send input', async () => {
+  const w = worker({ covered: true }); const run = await w.message({ cmd: 'run.start' });
+  const covered = await w.message({ cmd: 'trustedClick', expected: { cardId: 'a' }, runToken: run.runId }, true);
+  assert.equal(covered.blocked, true);
+  const stale = await w.message({ cmd: 'trustedClick', expected: { cardId: 'a' }, runToken: run.runId - 1 }, true);
+  assert.equal(stale.error, 'cancelled');
+  assert.equal(w.commands.some(c => c.type === 'mousePressed'), false);
+});
+
+test('only matching armed requests produce network confirmations', async () => {
+  const w = worker(); const run = await w.message({ cmd: 'run.start' });
+  await w.message({ cmd: 'attempt.arm', attemptId: 'a', cardId: 'profile', runToken: run.runId }, true);
+  w.chrome.debugger.onEvent.fire({ tabId: 7 }, 'Network.requestWillBeSent', { requestId: 'r', request: { method: 'POST', url: 'https://pure.app/users/profile/reactions/sent/likes' } });
+  w.chrome.debugger.onEvent.fire({ tabId: 7 }, 'Network.responseReceived', { requestId: 'r', response: { status: 201 } });
+  const result = w.tabMessages.filter(m => m.cmd === 'network.likeResult');
+  assert.deepEqual(result.map(m => m.phase), ['request_pending', 'confirmed']);
+  assert.ok(result.every(m => m.runToken === run.runId));
+});
+
+class Element {
+  constructor(tag = 'div', attrs = {}, children = [], y = 50) {
+    this.tagName = tag.toUpperCase(); this.attrs = attrs; this.id = attrs.id || ''; this.children = children;
+    this.childNodes = children;
+    this.isConnected = true; this.disabled = false; this.style = {}; this.y = y; this.textContent = ''; this.nodeType = 1;
+    for (const child of children) child.parentElement = this;
+  }
+  getAttribute(key) { return this.attrs[key] ?? null; }
+  setAttribute(key, value) { this.attrs[key] = value; }
+  removeAttribute(key) { delete this.attrs[key]; }
+  contains(el) { return el === this || this.children.some(c => c.contains(el)); }
+  querySelectorAll(selector) {
+    const descendants = this.children.flatMap(c => [c, ...c.querySelectorAll('*')]);
+    if (selector === '*') return descendants;
+    if (selector.includes(',')) return [...new Set(selector.split(',').flatMap(part => this.querySelectorAll(part.trim())))];
+    if (['div', 'span', 'p', 'br'].includes(selector)) return descendants.filter(e => e.tagName.toLowerCase() === selector);
+    if (selector.startsWith('.')) return descendants.filter(e => (e.attrs.class || '').split(' ').includes(selector.slice(1)));
+    if (selector === 'button') return descendants.filter(e => e.tagName === 'BUTTON');
+    if (selector === 'svg path') return descendants.filter(e => e.tagName === 'PATH');
+    if (selector === 'svg') return descendants.filter(e => e.tagName === 'SVG');
+    if (selector.startsWith('[id^=')) return descendants.filter(e => e.id.startsWith('announcement-animation-'));
+    if (selector.startsWith('[data-pure-input=')) return descendants.filter(e => e.getAttribute('data-pure-input') === selector.split('"')[1]);
+    return [];
+  }
+  querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
+  closest(tag) { for (let e = this; e; e = e.parentElement) if (e.tagName.toLowerCase() === tag) return e; return null; }
+  getBoundingClientRect() { return { x: 10, y: this.y, left: 10, right: 110, top: this.y, bottom: this.y + 30, width: 100, height: 30 }; }
+  scrollIntoView() {}
+}
+function dom(count = 4) {
+  const buttons = [], cards = [];
+  for (let i = 0; i < count; i++) {
+    const path = new Element('path', { d: 'M16.0004 30.7899 rest' });
+    const button = new Element('button', {}, [new Element('svg', {}, [path])], 80 + i * 40);
+    const card = new Element('div', {}, [new Element('div', { id: 'announcement-animation-card' + i + '-' }), button]);
+    buttons.push(button); cards.push(card);
+  }
+  const list = new Element('div', { id: 'recommendations-list' }, cards);
+  Object.assign(list, { scrollHeight: 1000, clientHeight: 600, scrollTop: 0 });
+  list.getBoundingClientRect = () => ({ left: 0, right: 600, top: 0, bottom: 600, width: 600, height: 600 });
+  const body = new Element('body', {}, [list]);
+  const banner = new Element(); banner.textContent = 'ЭТО МЭТЧ!';
+  let covered = false, bannerVisible = false, chat = false;
+  const doc = {
+    addEventListener() {}, removeEventListener() {},
+    body, documentElement: { clientWidth: 1000, clientHeight: 800 },
+    querySelector(selector) {
+      if (selector === '#recommendations-list') return list;
+      if (selector.startsWith('iframe')) return null;
+      return body.querySelector(selector);
+    },
+    querySelectorAll(selector) {
+      if (selector === 'body *') return bannerVisible ? [banner] : [];
+      if (selector.includes('chat-view')) return chat ? [banner] : [];
+      return body.querySelectorAll(selector);
+    },
+    elementFromPoint(x, y) { return covered ? banner : buttons.find(b => y === b.y + 15) || list; }
+  };
+  return { doc, list, body, buttons, cards, cover(value, showBanner = value) { covered = value; bannerVisible = showBanner; }, chat(value) { chat = value; } };
+}
+
+function content(options = {}) {
+  const fixture = dom(options.count || 4), time = clock(), listeners = [], observers = new Set(), clicks = [], wheels = [], saved = {};
+  let armedId, reads = 0;
+  const cfg = { pacingSchemaVersion: 4, intervalMs: options.interval ?? 60, scrollIntervalMs: 60, autoFilters: false, dailyCap: options.cap ?? 4 };
+  const context = vm.createContext({ console: { log() {}, warn() {} }, document: fixture.doc,
+    innerWidth: 1000, innerHeight: 800, location: { href: 'https://pure.app/app/ru/feed', pathname: '/app/ru/feed' },
+    navigator: { language: 'ru' }, getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1', overflowY: 'auto' }), ...time,
+    MutationObserver: class { constructor(cb) { this.cb = cb; } observe() { observers.add(this); } disconnect() { observers.delete(this); } }
+  });
+  context.window = context;
+  const emit = msg => listeners.forEach(listener => listener(msg, {}, () => {}));
+  context.chrome = { runtime: { lastError: null, onMessage: { addListener: fn => listeners.push(fn) }, sendMessage(msg, cb) {
+    if (msg.cmd === 'attempt.arm') armedId = msg.attemptId;
+    if (msg.cmd === 'trustedClick') {
+      const guard = context.__PURE.clickPoint(msg.expected, context.__PURE.SEL);
+      if (!guard.ok) { cb({ ok: false, blocked: true, error: guard.reason }); return; }
+      clicks.push({ at: time.performance.now(), id: msg.expected.cardId });
+      const attemptId = armedId;
+      emit({ cmd: 'network.likeResult', runToken: msg.runToken, attemptId, phase: 'request_pending' });
+      time.setTimeout(() => emit({ cmd: 'network.likeResult', runToken: msg.runToken, attemptId, phase: options.blocked ? 'blocked' : 'confirmed', status: options.blocked ? 429 : 201 }), options.networkMs || 0);
+      cb({ ok: true, ageMs: 0 }); return;
+    }
+    if (msg.cmd === 'trustedWheel') { wheels.push(time.performance.now()); fixture.list.scrollTop += msg.deltaY; observers.forEach(o => o.cb([])); }
+    if (msg.cmd === 'trustedKey') { fixture.chat(false); observers.forEach(o => o.cb([])); }
+    cb?.({ ok: true });
+  } }, storage: { local: { get(_, cb) { reads++; cb(options.savedData || { cfg, counters: { total: 42 }, storageSchemaVersion: 3, likedMapV3: { old: { ts: Date.now(), outcome: 'confirmed' } } }); }, set: data => Object.assign(saved, data), remove() {} } } };
+  ['config.js', 'selectors.js', 'i18n.js', 'content.js'].forEach(name => vm.runInContext(source(name), context));
+  const message = msg => new Promise(resolve => {
+    for (const listener of listeners) listener(msg, {}, resolve);
+  });
+  return { ...fixture, time, clicks, wheels, saved, message, emit, notify: () => observers.forEach(o => o.cb([])), reads: () => reads };
+}
+
+test('shared DOM guard rejects banner, non-card buttons and multi-card ancestors', () => {
+  const fixture = dom(2);
+  const context = vm.createContext({ document: fixture.doc, innerWidth: 1000, innerHeight: 800 });
+  vm.runInContext(source('selectors.js'), context);
+  const { cardInfo, clickPoint, SEL } = context.__PURE;
+  assert.equal(cardInfo(fixture.buttons[1], SEL).id, 'card1');
+  assert.equal(clickPoint({ cardId: 'card1' }, SEL).ok, true);
+  fixture.cover(true);
+  assert.equal(clickPoint({ cardId: 'card1' }, SEL).reason, 'covered');
+  const unrelated = new Element('button'); unrelated.parentElement = fixture.list;
+  assert.equal(cardInfo(unrelated, SEL), null);
+  fixture.buttons[1].disabled = true; fixture.cover(false);
+  assert.equal(clickPoint({ cardId: 'card1' }, SEL).reason, 'disabled');
+  fixture.buttons[1].parentElement = fixture.list;
+  assert.equal(cardInfo(fixture.buttons[1], SEL), null);
+});
+
+for (const interval of [0, 60, 350, 1000]) test(`actual content loop respects ${interval}ms start-to-start pacing`, async () => {
+  const c = content({ interval });
+  await c.message({ cmd: 'start', cfg: { pacingSchemaVersion: 4, intervalMs: interval, scrollIntervalMs: 60, autoFilters: false, dailyCap: 4 }, runToken: 1 });
+  await c.time.tick(interval * 4 + 1);
+  assert.deepEqual(c.clicks.map(click => click.at), [0, interval, interval * 2, interval * 3]);
+  const status = await c.message({ cmd: 'getStatus' });
+  assert.equal(status.session, 4); assert.equal(status.total, 46); assert.equal(c.reads(), 1);
+  await c.message({ cmd: 'stop' });
+});
+
+test('slow responses do not impose two-request pacing; cap drains confirmations', async () => {
+  const c = content({ count: 8, cap: 8, networkMs: 2000 });
+  await c.message({ cmd: 'start', cfg: { pacingSchemaVersion: 4, intervalMs: 60, scrollIntervalMs: 60, autoFilters: false, dailyCap: 8 }, runToken: 1 });
+  await c.time.tick(500);
+  assert.equal(c.clicks.length, 8);
+  assert.deepEqual(c.clicks.map(click => click.at), [0, 60, 120, 180, 240, 300, 360, 420]);
+  await c.time.tick(2000);
+  const status = await c.message({ cmd: 'getStatus' });
+  assert.equal(status.session, 8); assert.equal(status.phase, 'cap_reached');
+});
+
+test('banner outside the target does not block; covering banner waits without clicking it', async () => {
+  const c = content({ cap: 1 }); c.cover(true);
+  await c.message({ cmd: 'start', cfg: { pacingSchemaVersion: 4, intervalMs: 60, autoFilters: false, dailyCap: 1 }, runToken: 1 });
+  await flush(); assert.equal(c.clicks.length, 0);
+  c.cover(false, true); c.notify(); await c.time.tick(1);
+  assert.equal(c.clicks.length, 1);
+  await c.message({ cmd: 'stop' });
+});
+
+test('chat recovery keeps the session; stop invalidates late results', async () => {
+  const c = content({ networkMs: 2000 });
+  await c.message({ cmd: 'start', cfg: { pacingSchemaVersion: 4, intervalMs: 60, autoFilters: false, dailyCap: 4 }, runToken: 1 });
+  await c.time.tick(1); c.chat(true); c.notify(); await c.time.tick(60);
+  assert.equal(c.clicks.length, 2);
+  await c.message({ cmd: 'stop' }); await c.time.tick(2500);
+  assert.equal(c.clicks.length, 2);
+  assert.equal((await c.message({ cmd: 'getStatus' })).session, 0);
+});
+
+test('HTTP 429 pauses actual content and prevents subsequent likes', async () => {
+  const c = content({ blocked: true });
+  await c.message({ cmd: 'start', cfg: { pacingSchemaVersion: 4, intervalMs: 60, autoFilters: false }, runToken: 1 });
+  await c.time.tick(500);
+  assert.equal(c.clicks.length, 1);
+  assert.equal((await c.message({ cmd: 'getStatus' })).paused, true);
+});
+
+test('stop snapshot keeps real completed counters for the next popup', async () => {
+  const w = worker(); await w.message({ cmd: 'run.start' });
+  const stopped = await w.message({ cmd: 'run.stop' });
+  assert.equal(stopped.session, 5);
+  assert.equal((await w.message({ cmd: 'run.status' })).session, 5);
+});
+
+test('full queue resumes at the current time without catching up missed slots', async () => {
+  const c = content({ count: 40, cap: 40, networkMs: 5000 });
+  c.buttons.forEach((button, i) => { button.y = 80 + i * 10; });
+  await c.message({ cmd: 'start', cfg: { pacingSchemaVersion: 4, intervalMs: 60, autoFilters: false, dailyCap: 40 }, runToken: 1 });
+  await c.time.tick(4999); assert.equal(c.clicks.length, 32);
+  await c.time.tick(1); assert.equal(c.clicks.length, 33); assert.equal(c.clicks[32].at, 5000);
+  await c.time.tick(59); assert.equal(c.clicks.length, 33);
+  await c.time.tick(1); assert.equal(c.clicks.length, 34); assert.equal(c.clicks[33].at, 5060);
+  await c.message({ cmd: 'stop' });
+});
+
+test('garbage collector drops expired/corrupt entries, caps size, retains useful likes', () => {
+  const pure = config(), now = 100000000;
+  const saved = { fresh: { ts: now - 10, outcome: 'confirmed' }, already: { ts: now - 20, outcome: 'already' }, old: { ts: now - 86400000, outcome: 'confirmed' }, future: { ts: now + 10, outcome: 'confirmed' }, bad: { ts: 'x' }, uncertain: { ts: now - 30, outcome: 'unknown' } };
+  assert.deepEqual(Object.keys(pure.cleanLikedCache(saved, now)), ['fresh', 'already']);
+  const many = Object.fromEntries(Array.from({ length: 6000 }, (_, i) => ['id' + i, { ts: now - i, outcome: 'confirmed' }]));
+  const clean = pure.cleanLikedCache(many, now);
+  assert.equal(Object.keys(clean).length, 5000); assert.ok(clean.id0); assert.equal(clean.id5999, undefined);
+});
+
+test('queue reports each like and expires finished rows without persistent profile text', async () => {
+  const c = content({ cap: 1, networkMs: 1000 });
+  await c.message({ cmd: 'start', cfg: { pacingSchemaVersion: 4, intervalMs: 60, autoFilters: false, dailyCap: 1 }, runToken: 1 });
+  await c.time.tick(1);
+  assert.equal((await c.message({ cmd: 'getStatus' })).queue[0].phase, 'pending');
+  await c.time.tick(1000);
+  assert.equal((await c.message({ cmd: 'getStatus' })).queue[0].phase, 'confirmed');
+  await c.time.tick(1800);
+  assert.equal((await c.message({ cmd: 'getStatus' })).queue.length, 0);
+  assert.equal('queue' in c.saved, false);
+});
+
+test('description extraction omits sibling metadata and preserves the author’s words', () => {
+  const context = vm.createContext({ document: {} });
+  vm.runInContext(source('selectors.js'), context);
+  const goal = new Element('span'); goal.textContent = 'Без обязательств';
+  const metadata = new Element('span'); metadata.textContent = '21 км, онлайн';
+  const goalBox = new Element('div', {}, [goal]); goalBox.childNodes = [{ nodeType: 3, textContent: '.' }, goal];
+  const description = new Element('div', { class: 'sc-jvIDnw' }, [goalBox, metadata]);
+  description.childNodes = [{ nodeType: 3, textContent: 'EN / ES учу языки. Работаю онлайн и люблю прогулки.' }, goalBox, metadata];
+  const badges = new Element('div', {}, [new Element('br')]); badges.childNodes = [{ nodeType: 3, textContent: 'Пьюр Гуру, Москва' }, ...badges.children];
+  const root = new Element('div', {}, [description, badges]);
+  const summary = context.__PURE.profileSummary(root);
+  assert.equal(summary.description, 'EN / ES учу языки. Работаю онлайн и люблю прогулки.');
+  assert.equal(summary.icon, '🍭');
+  description.childNodes = [goalBox, metadata];
+  assert.equal(context.__PURE.profileSummary(root).description, '');
+});
+
+test('actual scroll loop uses 60ms starts without applying a wheel twice', async () => {
+  const c = content({ count: 1 }); c.list.scrollHeight = 10000;
+  await c.message({ cmd: 'start', cfg: { pacingSchemaVersion: 4, intervalMs: 60, scrollIntervalMs: 60, autoFilters: false, dryRun: true }, runToken: 1 });
+  await c.time.tick(181);
+  assert.deepEqual(c.wheels, [0, 60, 120, 180]);
+  assert.equal((await c.message({ cmd: 'getStatus' })).diagnostics.actualScrollIntervalMs, 60);
+  await c.message({ cmd: 'stop' });
+});
+
+test('config save reports storage errors rather than announcing success', async () => {
+  const w = worker();
+  w.chrome.storage.local.set = (_, cb) => { w.chrome.runtime.lastError = { message: 'quota exceeded' }; cb(); w.chrome.runtime.lastError = null; };
+  const response = await w.message({ cmd: 'config.save', cfg: { pacingSchemaVersion: 4, intervalMs: 60 } });
+  assert.equal(response.ok, false); assert.equal(response.error, 'quota exceeded');
+});
+
+test('toolbar keeps the built-in popup and its icons are local symbols', () => {
+  const manifest = JSON.parse(readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'));
+  assert.equal(manifest.action.default_popup, 'src/popup.html');
+  assert.doesNotMatch(source('background.js'), /action\.onClicked|windows\.create/);
+  const html = source('popup.html');
+  const ids = new Set([...html.matchAll(/<symbol id="([^"]+)"/g)].map(match => match[1]));
+  const references = [...html.matchAll(/<use href="([^"]+)"/g)].map(match => match[1]);
+  assert.ok(references.length > 0);
+  for (const reference of references) assert.ok(reference.startsWith('#') && ids.has(reference.slice(1)), reference);
+  assert.doesNotMatch(source('popup.css'), /max-width:100vw/);
+});
+
+test('resume after a failed connection starts content that was never paused', async () => {
+  const w = worker();
+  w.chrome.debugger.attach = (_, version, cb) => { w.chrome.runtime.lastError = { message: 'busy debugger' }; cb(); w.chrome.runtime.lastError = null; };
+  const failed = await w.message({ cmd: 'run.start' });
+  assert.equal(failed.ok, false); assert.match(failed.error, /busy debugger/);
+  w.chrome.debugger.attach = (_, version, cb) => cb();
+  const resumed = await w.message({ cmd: 'run.resume' });
+  assert.equal(resumed.running, true);
+  assert.equal(w.tabMessages.filter(message => ['start', 'resume'].includes(message.cmd)).at(-1).cmd, 'start');
+});
+
+test('chat backdrop lookup rejects unrelated or interactive siblings', () => {
+  const input = new Element('textarea', { id: 'chatInput' });
+  const panel = new Element('div', {}, [input]);
+  const unrelatedButton = new Element('button');
+  const unrelatedBox = new Element('div', {}, [new Element('button')]);
+  const backdrop = new Element('div');
+  for (const candidate of [backdrop, unrelatedButton, unrelatedBox]) candidate.getBoundingClientRect = () => ({ width: 200, height: 800 });
+  const overlay = new Element('div', {}, [panel, unrelatedButton, unrelatedBox, backdrop]);
+  const body = new Element('body', {}, [overlay]);
+  const context = vm.createContext({ document: { body, querySelector: () => input }, innerHeight: 800,
+    getComputedStyle: element => ({ position: element === overlay ? 'absolute' : 'static', backgroundColor: 'rgba(0, 0, 0, 0.7)' }) });
+  vm.runInContext(source('selectors.js'), context);
+  assert.equal(context.__PURE.chatBackdrop(), backdrop);
+  overlay.children.pop();
+  assert.equal(context.__PURE.chatBackdrop(), null);
+});
+
+test('both popup languages define every visible interface label', () => {
+  const html = source('popup.html');
+  const keys = [...html.matchAll(/data-i18n(?:-html|-ph|-aria|-label)?="([^"]+)"/g)].map(match => match[1]);
+  for (const language of ['ru', 'en']) {
+    const context = vm.createContext({ navigator: { language } }); context.window = context;
+    vm.runInContext(source('i18n.js'), context);
+    for (const key of keys) assert.notEqual(context.__PURE_I18N.t(key), key, language + ':' + key);
+  }
+});
+
+test('content initialization migrates valid legacy history and preserves totals and location', async () => {
+  const c = content({ savedData: { storageSchemaVersion: 2, counters: { total: 321 },
+    cfg: { minDelay: 300, maxDelay: 400, scrollPauseMin: 40, scrollPauseMax: 80, distance: 'custom', customCity: 'Tbilisi', instant: false },
+    likedMap: { recent: Date.now() - 1000, expired: 0 } } });
+  const snapshot = await c.message({ cmd: 'getStatus' });
+  assert.equal(snapshot.total, 321);
+  assert.equal(c.saved.cfg.intervalMs, 350); assert.equal(c.saved.cfg.scrollIntervalMs, 60);
+  assert.equal(c.saved.cfg.customCity, 'Tbilisi'); assert.equal(c.saved.cfg.distance, 'custom');
+  assert.equal(c.saved.likedMapV3.recent.outcome, 'confirmed');
+  assert.equal('expired' in c.saved.likedMapV3, false);
+});

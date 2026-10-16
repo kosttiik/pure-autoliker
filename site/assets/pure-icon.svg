@@ -1,15 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
-  <defs>
-    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#8a2be2"></stop>
-      <stop offset=".55" stop-color="#e6219a"></stop>
-      <stop offset="1" stop-color="#ff7a2f"></stop>
-    </linearGradient>
-    <radialGradient id="hl" cx="38%" cy="30%" r="55%">
-      <stop offset="0" stop-color="#ffffff" stop-opacity=".45"></stop>
-      <stop offset="1" stop-color="#ffffff" stop-opacity="0"></stop>
-    </radialGradient>
-  </defs>
-  <path fill="url(#g)" d="M64 118C18 86 6 60 6 38 6 20 21 7 39 7c12 0 21 7 25 17 4-10 13-17 25-17 18 0 33 13 33 31 0 22-12 48-58 80Z"></path>
-  <path fill="url(#hl)" d="M64 118C18 86 6 60 6 38 6 20 21 7 39 7c12 0 21 7 25 17 4-10 13-17 25-17 18 0 33 13 33 31 0 22-12 48-58 80Z"></path>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128"><rect x="4" y="4" width="120" height="120" rx="28" fill="#20201f"/><g transform="translate(20 20) scale(.34375)" fill="#f4f1e9"><path d="M221.6,58.38a56.06,56.06,0,0,0-79.12-.08L128,71.78,113.52,58.3a56,56,0,0,0-79.15,79.25l89.36,90.66a6,6,0,0,0,8.54,0l89.33-90.62a56,56,0,0,0,0-79.21Zm-8.52,70.75L128,215.45,42.89,129.1a44,44,0,0,1,62.22-62.23,1.07,1.07,0,0,0,.16.14l18.64,17.36a6,6,0,0,0,8.18,0L150.73,67a1.07,1.07,0,0,0,.16-.14,44,44,0,1,1,62.19,62.26Z"/></g><circle cx="101" cy="27" r="9" fill="#c83e2c"/></svg>

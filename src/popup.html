@@ -1,62 +1,40 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <link rel="stylesheet" href="popup.css">
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <link rel="stylesheet" href="popup.css"><title>Pure Auto-Liker</title>
 </head>
 <body>
-  <main class="app">
-    <header class="brandbar">
-      <div class="brand-mark" aria-hidden="true">
-        <svg viewBox="0 0 24 24" width="19" height="19"><path d="M12 21S3.5 16 3.5 9.5A4.5 4.5 0 0 1 12 7a4.5 4.5 0 0 1 8.5 2.5C20.5 16 12 21 12 21Z" fill="currentColor"/></svg>
-      </div>
-      <div class="brand-copy"><h1>Pure Auto-Liker</h1><p data-i18n="subtitle">smart auto-likes</p></div>
-      <div class="connection" aria-live="polite"><span class="connection-dot" id="dot"></span><span id="connectionText" data-i18n="connection_idle">offline</span></div>
-    </header>
+<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><symbol id="check-circle" viewBox="0 0 256 256"><path d="M172.24,99.76a6,6,0,0,1,0,8.48l-56,56a6,6,0,0,1-8.48,0l-24-24a6,6,0,0,1,8.48-8.48L112,151.51l51.76-51.75A6,6,0,0,1,172.24,99.76ZM230,128A102,102,0,1,1,128,26,102.12,102.12,0,0,1,230,128Zm-12,0a90,90,0,1,0-90,90A90.1,90.1,0,0,0,218,128Z"/></symbol><symbol id="clock-countdown" viewBox="0 0 256 256"><path d="M230,136.49A102.12,102.12,0,1,1,119.51,26a6,6,0,0,1,1,12A90.13,90.13,0,1,0,218,135.51a6,6,0,1,1,12,1ZM122,72v56a6,6,0,0,0,6,6h56a6,6,0,0,0,0-12H134V72a6,6,0,0,0-12,0Zm38-26a10,10,0,1,0-10-10A10,10,0,0,0,160,46Zm36,24a10,10,0,1,0-10-10A10,10,0,0,0,196,70Zm24,36a10,10,0,1,0-10-10A10,10,0,0,0,220,106Z"/></symbol><symbol id="paper-plane-tilt" viewBox="0 0 256 256"><path d="M225.88,30.12a13.83,13.83,0,0,0-13.7-3.58l-.11,0L20.14,84.77A14,14,0,0,0,18,110.85l85.56,41.64L145.12,238a13.87,13.87,0,0,0,12.61,8c.4,0,.81,0,1.21-.05a13.9,13.9,0,0,0,12.29-10.09l58.2-191.93,0-.11A13.83,13.83,0,0,0,225.88,30.12Zm-8,10.4L159.73,232.43l0,.11a2,2,0,0,1-3.76.26l-40.68-83.58,49-49a6,6,0,1,0-8.49-8.49l-49,49L23.15,100a2,2,0,0,1,.31-3.74l.11,0L215.48,38.08a1.94,1.94,0,0,1,1.92.52A2,2,0,0,1,217.92,40.52Z"/></symbol><symbol id="hourglass-medium" viewBox="0 0 256 256"><path d="M198,75.64V40a14,14,0,0,0-14-14H72A14,14,0,0,0,58,40V76a14.06,14.06,0,0,0,5.6,11.2L118,128,63.6,168.8A14.06,14.06,0,0,0,58,180v36a14,14,0,0,0,14,14H184a14,14,0,0,0,14-14V180.36a14.08,14.08,0,0,0-5.56-11.17L138,128l54.49-41.19A14.08,14.08,0,0,0,198,75.64ZM70,40a2,2,0,0,1,2-2H184a2,2,0,0,1,2,2V75.64a2,2,0,0,1-.79,1.6L178.9,82H76.67L70.8,77.6A2,2,0,0,1,70,76Zm58,80.49L92.67,94H163Zm58,59.87V216a2,2,0,0,1-2,2H72a2,2,0,0,1-2-2V180a2,2,0,0,1,.8-1.6L122,140v28a6,6,0,0,0,12,0V140.06l51.21,38.7A2,2,0,0,1,186,180.36Z"/></symbol><symbol id="checks" viewBox="0 0 256 256"><path d="M148.2,84.28l-89.6,88a6,6,0,0,1-8.4,0L11.8,134.57A6,6,0,1,1,20.2,126l34.2,33.58,85.4-83.87a6,6,0,1,1,8.4,8.56Zm96.08-8.48a6,6,0,0,0-8.48-.08l-85.4,83.87-20.23-19.87a6,6,0,1,0-8.41,8.56l24.44,24a6,6,0,0,0,8.4,0l89.6-88A6,6,0,0,0,244.28,75.8Z"/></symbol><symbol id="warning-circle" viewBox="0 0 256 256"><path d="M128,26A102,102,0,1,0,230,128,102.12,102.12,0,0,0,128,26Zm0,192a90,90,0,1,1,90-90A90.1,90.1,0,0,1,128,218Zm-6-82V80a6,6,0,0,1,12,0v56a6,6,0,0,1-12,0Zm16,36a10,10,0,1,1-10-10A10,10,0,0,1,138,172Z"/></symbol><symbol id="stop-circle" viewBox="0 0 256 256"><path d="M128,26A102,102,0,1,0,230,128,102.12,102.12,0,0,0,128,26Zm0,192a90,90,0,1,1,90-90A90.1,90.1,0,0,1,128,218ZM160,90H96a6,6,0,0,0-6,6v64a6,6,0,0,0,6,6h64a6,6,0,0,0,6-6V96A6,6,0,0,0,160,90Zm-6,64H102V102h52Z"/></symbol><symbol id="arrow-left" viewBox="0 0 256 256"><path d="M222,128a6,6,0,0,1-6,6H54.49l61.75,61.76a6,6,0,1,1-8.48,8.48l-72-72a6,6,0,0,1,0-8.48l72-72a6,6,0,0,1,8.48,8.48L54.49,122H216A6,6,0,0,1,222,128Z"/></symbol><symbol id="arrow-right" viewBox="0 0 256 256"><path d="M220.24,132.24l-72,72a6,6,0,0,1-8.48-8.48L201.51,134H40a6,6,0,0,1,0-12H201.51L139.76,60.24a6,6,0,0,1,8.48-8.48l72,72A6,6,0,0,1,220.24,132.24Z"/></symbol><symbol id="arrow-up-right" viewBox="0 0 256 256"><path d="M198,64V168a6,6,0,0,1-12,0V78.48L68.24,196.24a6,6,0,0,1-8.48-8.48L177.52,70H88a6,6,0,0,1,0-12H192A6,6,0,0,1,198,64Z"/></symbol><symbol id="arrow-down-right" viewBox="0 0 256 256"><path d="M198,88V192a6,6,0,0,1-6,6H88a6,6,0,0,1,0-12h89.52L59.76,68.24a6,6,0,0,1,8.48-8.48L186,177.52V88a6,6,0,0,1,12,0Z"/></symbol><symbol id="play" viewBox="0 0 256 256"><path d="M231.36,116.19,87.28,28.06a14,14,0,0,0-14.18-.27A13.69,13.69,0,0,0,66,39.87V216.13a13.69,13.69,0,0,0,7.1,12.08,14,14,0,0,0,14.18-.27l144.08-88.13a13.82,13.82,0,0,0,0-23.62Zm-6.26,13.38L81,217.7a2,2,0,0,1-2.06,0,1.78,1.78,0,0,1-1-1.61V39.87a1.78,1.78,0,0,1,1-1.61A2.06,2.06,0,0,1,80,38a2,2,0,0,1,1,.31L225.1,126.43a1.82,1.82,0,0,1,0,3.14Z"/></symbol><symbol id="stop" viewBox="0 0 256 256"><path d="M200,42H56A14,14,0,0,0,42,56V200a14,14,0,0,0,14,14H200a14,14,0,0,0,14-14V56A14,14,0,0,0,200,42Zm2,158a2,2,0,0,1-2,2H56a2,2,0,0,1-2-2V56a2,2,0,0,1,2-2H200a2,2,0,0,1,2,2Z"/></symbol><symbol id="arrows-in-simple" viewBox="0 0 256 256"><path d="M212.24,52.24,158.48,106H192a6,6,0,0,1,0,12H144a6,6,0,0,1-6-6V64a6,6,0,0,1,12,0V97.52l53.76-53.76a6,6,0,0,1,8.48,8.48ZM112,138H64a6,6,0,0,0,0,12H97.52L43.76,203.76a6,6,0,1,0,8.48,8.48L106,158.48V192a6,6,0,0,0,12,0V144A6,6,0,0,0,112,138Z"/></symbol><symbol id="arrows-out-simple" viewBox="0 0 256 256"><path d="M214,48V96a6,6,0,0,1-12,0V62.48l-53.76,53.76a6,6,0,0,1-8.48-8.48L193.52,54H160a6,6,0,0,1,0-12h48A6,6,0,0,1,214,48ZM107.76,139.76,54,193.52V160a6,6,0,0,0-12,0v48a6,6,0,0,0,6,6H96a6,6,0,0,0,0-12H62.48l53.76-53.76a6,6,0,0,0-8.48-8.48Z"/></symbol><symbol id="heart-straight" viewBox="0 0 256 256"><path d="M221.6,58.38a56.06,56.06,0,0,0-79.12-.08L128,71.78,113.52,58.3a56,56,0,0,0-79.15,79.25l89.36,90.66a6,6,0,0,0,8.54,0l89.33-90.62a56,56,0,0,0,0-79.21Zm-8.52,70.75L128,215.45,42.89,129.1a44,44,0,0,1,62.22-62.23,1.07,1.07,0,0,0,.16.14l18.64,17.36a6,6,0,0,0,8.18,0L150.73,67a1.07,1.07,0,0,0,.16-.14,44,44,0,1,1,62.19,62.26Z"/></symbol><symbol id="copy" viewBox="0 0 256 256"><path d="M216,34H88a6,6,0,0,0-6,6V82H40a6,6,0,0,0-6,6V216a6,6,0,0,0,6,6H168a6,6,0,0,0,6-6V174h42a6,6,0,0,0,6-6V40A6,6,0,0,0,216,34ZM162,210H46V94H162Zm48-48H174V88a6,6,0,0,0-6-6H94V46H210Z"/></symbol><symbol id="x" viewBox="0 0 256 256"><path d="M204.24,195.76a6,6,0,1,1-8.48,8.48L128,136.49,60.24,204.24a6,6,0,0,1-8.48-8.48L119.51,128,51.76,60.24a6,6,0,0,1,8.48-8.48L128,119.51l67.76-67.75a6,6,0,0,1,8.48,8.48L136.49,128Z"/></symbol><symbol id="check" viewBox="0 0 256 256"><path d="M228.24,76.24l-128,128a6,6,0,0,1-8.48,0l-56-56a6,6,0,0,1,8.48-8.48L96,191.51,219.76,67.76a6,6,0,0,1,8.48,8.48Z"/></symbol><symbol id="download-simple" viewBox="0 0 256 256"><path d="M222,144v64a6,6,0,0,1-6,6H40a6,6,0,0,1-6-6V144a6,6,0,0,1,12,0v58H210V144a6,6,0,0,1,12,0Zm-98.24,4.24a6,6,0,0,0,8.48,0l40-40a6,6,0,0,0-8.48-8.48L134,129.51V32a6,6,0,0,0-12,0v97.51L92.24,99.76a6,6,0,0,0-8.48,8.48Z"/></symbol></svg>
+<main class="app">
+  <header class="brandbar">
+    <span class="wordmark">pure<span>/</span>liker</span>
+    <button type="button" class="compact-toggle" id="compactToggle" ><svg class="icon" aria-hidden="true"><use href="#arrows-in-simple"/></svg><span id="compactLabel" data-i18n="compact_mode">Compact view</span></button>
+    <span class="connection"><i id="dot" class="connection-dot"></i><span id="connectionText">—</span></span>
+  </header>
+  <div class="workspace" id="settings">
+    <section class="hero">
+      <h1 data-i18n-html="hero_title">A clear way<br>through the feed.</h1>
+      <div class="hero-aside"><span class="hero-symbol" aria-hidden="true"><svg class="icon"><use href="#heart-straight"/></svg></span><p data-i18n="hero_copy">Your settings. Every like confirmed.</p></div>
+    </section>
 
-    <section class="session-panel" aria-labelledby="sessionTitle">
-      <div class="session-head">
-        <div><span class="eyebrow" id="sessionTitle" data-i18n="session_title">Live session</span><span class="session-mode" id="cMode">—</span></div>
-        <span class="session-clock" id="statusClock">—</span>
-      </div>
-      <div class="activity-row">
-        <div class="activity-orb" aria-hidden="true"><span class="orb-core"></span><i class="orb-ring ring-a"></i><i class="orb-ring ring-b"></i><i class="orb-spark spark-a"></i><i class="orb-spark spark-b"></i></div>
-        <div class="activity-copy">
-          <div class="status-window" aria-live="polite"><span id="statusText" data-i18n="status_stopped">stopped</span></div>
-          <div class="status-detail" id="statusDetail" aria-live="polite" data-i18n="status_detail_idle">Ready when you are</div>
+    <section class="settings-panel stack-section" aria-label="Settings">
+      <section class="settings-group">
+        <h2 data-i18n="sec_speed">Intervals & limit</h2>
+        <div class="group-body speed-body">
+          <label class="field"><span data-i18n="f_interval">Like interval, ms</span><input type="number" id="intervalMs" min="0" max="2147483647" step="1"></label>
+          <input type="range" id="intervalRange" min="0" max="2000" step="10" data-i18n-aria="f_interval">
+          <div class="quick-values" data-for="intervalMs"><button type="button" data-ms="0">0</button><button type="button" data-ms="60">60</button><button type="button" data-ms="120">120</button><button type="button" data-ms="350">350</button></div>
+          <label class="field"><span data-i18n="f_scroll_interval">Scroll interval, ms</span><input type="number" id="scrollIntervalMs" min="0" max="2147483647" step="1"></label>
+          <input type="range" id="scrollRange" min="0" max="2000" step="10" data-i18n-aria="f_scroll_interval">
+          <div class="quick-values" data-for="scrollIntervalMs"><button type="button" data-ms="0">0</button><button type="button" data-ms="60">60</button><button type="button" data-ms="120">120</button><button type="button" data-ms="350">350</button></div>
+          <p class="field-hint" data-i18n="interval_hint">Measured between clicks. 0 means no added pause.</p>
         </div>
-      </div>
-      <div class="route" id="phaseRoute" role="list" data-i18n-aria="aria_route" aria-label="Session route">
-        <div class="route-step" data-step="search" role="listitem"><span class="route-node"></span><span data-i18n="route_search">Search</span></div>
-        <div class="route-line"><i></i></div>
-        <div class="route-step" data-step="scroll" role="listitem"><span class="route-node"></span><span data-i18n="route_scroll">Scroll</span></div>
-        <div class="route-line"><i></i></div>
-        <div class="route-step" data-step="like" role="listitem"><span class="route-node"></span><span data-i18n="route_like">Like</span></div>
-        <div class="route-line"><i></i></div>
-        <div class="route-step" data-step="confirm" role="listitem"><span class="route-node"></span><span data-i18n="route_confirm">Confirm</span></div>
-      </div>
-      <div class="progress-row" id="progressRow" aria-live="off">
-        <div class="progress-track"><i id="progressBar"></i></div>
-        <span id="progressText" data-i18n="progress_active">active</span>
-      </div>
-      <div class="session-note"><span class="note-label" data-i18n="last_event">Last event</span><span class="last-event" id="lastEvent">—</span></div>
-      <div class="summary" data-i18n-aria="aria_counters" aria-label="Session counters">
-        <div class="counter"><strong id="cSession">0</strong><span data-i18n="cnt_session">session</span></div>
-        <div class="counter"><strong id="cToday">0</strong><span data-i18n="cnt_today">today</span></div>
-        <div class="counter"><strong id="cTotal">0</strong><span data-i18n="cnt_total">total</span></div>
-      </div>
-    </section>
-
-    <section class="actions" data-i18n-aria="aria_controls" aria-label="Session controls">
-      <button id="startBtn" class="button primary" type="button"><span class="button-icon" id="startIcon">▶</span><span id="startLabel" data-i18n="btn_start">Start</span></button>
-      <button id="stopBtn" class="button secondary" type="button"><span class="button-icon">■</span><span data-i18n="btn_stop">Stop</span></button>
-    </section>
-
-    <div class="settings-scroll" data-i18n-aria="aria_settings" aria-label="Settings">
-      <section class="panel">
-        <div class="panel-title"><span class="eyebrow" data-i18n="sec_location">Location</span><span class="rule"></span></div>
-        <label class="field"><span data-i18n="location_field">Feed location</span>
+      </section>
+      <section class="settings-group">
+        <h2 data-i18n="sec_location">Location</h2>
+        <div class="group-body location-body">
+          <label class="field"><span data-i18n="location_field">Feed location</span>
           <select id="distance">
             <option value="keep" data-i18n="loc_keep">Keep — as set on the site</option>
             <optgroup label="Distance" data-i18n-label="grp_distance">
@@ -81,37 +59,39 @@
             </optgroup>
             <option value="custom" data-i18n="loc_custom">Other city…</option>
           </select>
-        </label>
-        <div class="custom-city" id="customCityRow" hidden>
-          <label class="field"><span data-i18n="city_label">City name</span><input id="customCity" type="text" data-i18n-ph="city_ph" placeholder="e.g., Tbilisi" autocomplete="off"></label>
-          <small data-i18n="city_hint">Found through Pure's location search</small>
+          </label>
+          <div id="customCityRow" hidden><label class="field"><span data-i18n="city_label">City name</span><input id="customCity" type="text" autocomplete="off" data-i18n-ph="city_ph"></label><p class="field-hint" data-i18n="city_hint"></p></div>
+          <label class="switch-row"><span data-i18n-html="autofilters_row"></span><input id="autoFilters" type="checkbox"></label>
         </div>
-        <label class="switch-row"><span data-i18n-html="autofilters_row">Auto-apply filter <small>otherwise use the site setting</small></span><span class="switch"><input id="autoFilters" type="checkbox" checked><i></i></span></label>
       </section>
+      <section class="settings-group limits-group">
+        <label class="field cap-field"><span data-i18n-html="f_cap">Daily cap <small>0 = off</small></span><input type="number" id="dailyCap" min="0" max="2147483647" step="1"></label>
+        <label class="switch-row"><span data-i18n-html="dryrun_row"></span><input id="dryRun" type="checkbox"></label>
+      </section>
+    </section>
+    <section class="session-panel stack-section" id="session" aria-labelledby="sessionTitle">
+      <div class="session-head"><h2 id="sessionTitle" class="reveal-word" data-i18n="session_title">Session</h2><span id="statusClock">—</span></div>
+      <div class="status-window" aria-live="polite"><span id="statusText" data-i18n="status_stopped">Stopped</span></div>
+      <p class="status-detail" id="statusDetail" aria-live="polite"></p>
+      <div class="session-mode" id="cMode">—</div>
+      <div class="summary" data-i18n-aria="aria_counters">
+        <div class="counter selected"><strong id="cSession">0</strong><span data-i18n="cnt_session"></span></div>
+        <div class="counter"><strong id="cToday">0</strong><span data-i18n="cnt_today"></span></div>
+        <div class="counter"><strong id="cTotal">0</strong><span data-i18n="cnt_total"></span></div>
+      </div>
+      <div class="queue-head"><h3 data-i18n="queue_title">Like queue</h3><span id="queueCount">0</span><button id="queuePrev" type="button" data-i18n-aria="queue_prev"><svg class="icon" aria-hidden="true"><use href="#arrow-left"/></svg></button><button id="queueNext" type="button" data-i18n-aria="queue_next"><svg class="icon" aria-hidden="true"><use href="#arrow-right"/></svg></button></div>
+      <ol class="queue-list" id="likeQueue" aria-live="polite" aria-relevant="additions text"></ol>
 
-      <section class="panel">
-        <div class="panel-title"><span class="eyebrow" data-i18n="sec_speed">Pace</span><span class="rule"></span></div>
-        <div class="presets" id="presets">
-          <button type="button" class="preset" data-preset="calm"><b data-i18n="preset_calm">Calm</b><small data-i18n="preset_calm_s">1.5–3 s</small></button>
-          <button type="button" class="preset" data-preset="normal"><b data-i18n="preset_normal">Normal</b><small data-i18n="preset_normal_s">0.8–1.2 s</small></button>
-          <button type="button" class="preset" data-preset="turbo"><b data-i18n="preset_turbo">Turbo</b><small data-i18n="preset_turbo_s">0.35–0.7 s</small></button>
-        </div>
-        <details class="advanced" id="advBox">
-          <summary><span data-i18n="adv_summary">Fine tuning</span><span class="chevron"></span></summary>
-          <div class="advanced-body">
-            <div class="grid2"><label class="field"><span data-i18n="f_min">Min delay, ms</span><input type="number" id="minDelay" min="0" step="100"></label><label class="field"><span data-i18n="f_max">Max delay, ms</span><input type="number" id="maxDelay" min="0" step="100"></label></div>
-            <div class="grid2"><label class="field"><span data-i18n="f_longpause">Long pause every</span><input type="number" id="longPauseEvery" min="0" step="1"></label><label class="field"><span data-i18n-html="f_cap">Daily cap <small>0 = off</small></span><input type="number" id="dailyCap" min="0" step="10"></label></div>
-            <div class="grid2"><label class="field"><span data-i18n="f_smin">Scroll pause min, ms</span><input type="number" id="scrollPauseMin" min="0" step="100"></label><label class="field"><span data-i18n="f_smax">Scroll pause max, ms</span><input type="number" id="scrollPauseMax" min="0" step="100"></label></div>
-          </div>
-        </details>
-        <label class="switch-row"><span data-i18n-html="instant_row">No pause <small>continue after each safety check</small></span><span class="switch"><input id="instantPace" type="checkbox" checked><i></i></span></label>
-        <label class="switch-row"><span data-i18n-html="dryrun_row">Check without clicks <small>highlight only, no likes</small></span><span class="switch"><input id="dryRun" type="checkbox"><i></i></span></label>
-      </section>
-      <footer class="footer-actions"><button id="diagBtn" class="text-button" type="button" data-i18n="copy_diag">Copy diagnostics</button><span>v3.0.1</span></footer>
-    </div>
-  </main>
-  <div class="toast" id="toast" data-i18n="toast_saved">Saved</div>
-  <script src="i18n.js"></script>
-  <script src="popup.js"></script>
+    </section>
+    <footer class="footer-actions"><button id="diagBtn" type="button" data-i18n="copy_diag"></button><span>v4.0.0</span></footer>
+  </div>
+  <section class="actions" data-i18n-aria="aria_controls">
+    <button id="startBtn" class="button primary" type="button"><span id="startLabel" data-i18n="btn_start">Start</span><span id="startIcon" class="button-island" aria-hidden="true"><svg class="icon"><use href="#play"/></svg></span></button>
+    <button id="stopBtn" class="button secondary" type="button" disabled data-i18n="btn_stop">Stop</button>
+  </section>
+</main>
+<div id="toast" class="toast" inert role="status" aria-live="polite"><span id="toastIcon" aria-hidden="true"></span><span id="toastText"></span><button id="toastClose" type="button" data-i18n-aria="toast_close"><svg class="icon" aria-hidden="true"><use href="#x"/></svg></button></div>
+<script src="vendor/gsap.min.js"></script>
+<script src="config.js"></script><script src="i18n.js"></script><script src="popup.js"></script>
 </body>
 </html>

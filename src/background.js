@@ -1,6 +1,16 @@
 /* Pure Auto-Liker — trusted input and network controller. */
 (function () {
   'use strict';
+  importScripts('config.js', 'selectors.js');
+  const PURE = globalThis.__PURE;
+  const connecting = new Map();
+  const inputs = new Map();
+  const disconnecting = new Map();
+  const pressed = new Map();
+  let controlVersion = 0;
+  let startTask = null;
+  let stopTask = null;
+  let attachMs = 0;
 
   const LOG = '[PureLiker/bg]';
   const LIKE_URL = /\/users\/[^/]+\/reactions\/sent\/likes(?:[/?#]|$)/i;
@@ -46,7 +56,9 @@
       phaseStartedAt: status.phaseStartedAt || previous.phaseStartedAt || null,
       nextActionAt: status.nextActionAt || null,
       lastEventAt: status.lastEventAt === undefined ? (previous.lastEventAt || null) : status.lastEventAt,
-      waitKind: status.waitKind || null
+      waitKind: status.waitKind || null,
+      diagnostics: status.diagnostics || previous.diagnostics || null,
+      queue: Array.isArray(status.queue) ? status.queue : previous.queue || []
     };
   }
 
@@ -109,6 +121,7 @@
 
   function handleStatusUpdate(snapshot, senderTabId) {
     if (senderTabId == null || run.tabId !== senderTabId || !snapshot) return;
+    if (run.phase === 'stopping' || snapshot.runToken !== run.runId) return;
     rememberStatus(snapshot);
     if (snapshot.paused) {
       run.phase = 'paused';
@@ -128,6 +141,7 @@
     try {
       sessionStore.get(['pureRun'], (data) => {
         if (data && data.pureRun && typeof data.pureRun === 'object') {
+          if (controlVersion) return;
           run = Object.assign(run, data.pureRun);
           if (run.phase === 'running' || run.phase === 'waiting') run.phase = 'recovering';
         }
@@ -155,7 +169,7 @@
   }
 
   function sendLikeEvent(tabId, payload) {
-    sendTab(tabId, Object.assign({ cmd: 'network.likeResult' }, payload));
+    sendTab(tabId, Object.assign({ cmd: 'network.likeResult', runToken: run.runId }, payload));
   }
 
   function requestMap(tabId) {
@@ -181,75 +195,104 @@
     });
   }
 
-  function guardExpression(x, y, expected) {
-    const args = JSON.stringify({ x, y, cardId: String(expected.cardId || '') });
-    return `(() => {
-      const a = ${args};
-      const hit = document.elementFromPoint(a.x, a.y);
-      const btn = hit && hit.closest ? hit.closest('button') : null;
-      if (!btn) return { ok: false, reason: 'no-button' };
-      const paths = Array.from(btn.querySelectorAll('svg path')).map(p => String(p.getAttribute('d') || '').trim());
-      const unliked = paths.some(d => d.indexOf('M16.0004 30.7899') === 0);
-      const liked = paths.some(d => d.indexOf('M31.089 3.51995') === 0);
-      let card = btn;
-      let cardId = '';
-      while (card && card !== document.body) {
-        const marker = card.querySelector && card.querySelector('[id^="announcement-animation-"]');
-        if (marker) { cardId = marker.id.replace(/^announcement-animation-/, '').replace(/-+$/, ''); break; }
-        card = card.parentElement;
+  function guardExpression(expected) {
+    return '(' + PURE.clickPoint.toString() + ')(' + JSON.stringify(expected) + ',' + JSON.stringify(PURE.SEL) + ')';
+  }
+
+  function attach(tabId) {
+    if (disconnecting.has(tabId)) return disconnecting.get(tabId).then(() => attach(tabId));
+    if (connecting.has(tabId)) return connecting.get(tabId);
+    if (attached.has(tabId)) return Promise.resolve();
+    const task = (async () => {
+      const started = performance.now();
+      await new Promise((resolve, reject) => chrome.debugger.attach({ tabId }, '1.3', () => {
+        if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message));
+        else { attached.add(tabId); resolve(); }
+      }));
+      try { await cmd(tabId, 'Network.enable'); }
+      catch (error) {
+        await new Promise(resolve => chrome.debugger.detach({ tabId }, resolve));
+        attached.delete(tabId);
+        throw error;
       }
-      const r = btn.getBoundingClientRect();
-      return { ok: !!(unliked && !liked && cardId === a.cardId && r.width > 0 && r.height > 0), reason: unliked ? (cardId === a.cardId ? 'visible' : 'wrong-card') : 'not-unliked', cardId, tag: hit.tagName || '' };
-    })()`;
+      attachMs = Math.round(performance.now() - started);
+    })();
+    connecting.set(tabId, task);
+    task.then(() => connecting.delete(tabId), () => connecting.delete(tabId));
+    return task;
   }
 
-  async function attach(tabId) {
-    if (attached.has(tabId)) return;
-    await new Promise((resolve, reject) => {
-      chrome.debugger.attach({ tabId }, '1.3', () => {
-        if (chrome.runtime.lastError) { reject(chrome.runtime.lastError); return; }
-        attached.add(tabId);
-        resolve();
-      });
-    });
-    try { await cmd(tabId, 'Network.enable', {}); }
-    catch (e) {
-      attached.delete(tabId);
-      try { await new Promise((resolve) => chrome.debugger.detach({ tabId }, resolve)); } catch (ignored) {}
-      throw e;
-    }
-    console.log(LOG, 'debugger attached + Network enabled', tabId);
+  async function releaseMouse(tabId) {
+    const point = pressed.get(tabId);
+    if (!point) return;
+    await cmd(tabId, 'Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', buttons: 0, clickCount: 1, pointerType: 'mouse' });
+    pressed.delete(tabId);
   }
 
-  async function detach(tabId) {
+  function detach(tabId) {
+    if (disconnecting.has(tabId)) return disconnecting.get(tabId);
+    const task = finishDetach(tabId);
+    disconnecting.set(tabId, task);
+    task.then(() => disconnecting.delete(tabId), () => disconnecting.delete(tabId));
+    return task;
+  }
+
+  async function finishDetach(tabId) {
     armed.delete(tabId);
     requests.delete(tabId);
+    await (connecting.get(tabId) || Promise.resolve()).catch(() => {});
+    await (inputs.get(tabId) || Promise.resolve()).catch(() => {});
     if (!attached.has(tabId)) return;
-    await new Promise((resolve) => {
-      chrome.debugger.detach({ tabId }, () => { attached.delete(tabId); resolve(); });
-    });
-  }
-
-  async function guardedClick(tabId, x, y, expected) {
-    await attach(tabId);
-    if (!expected || !expected.cardId) {
-      await cmd(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none', pointerType: 'mouse' });
-      await cmd(tabId, 'Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1, pointerType: 'mouse' });
-      await cmd(tabId, 'Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1, pointerType: 'mouse' });
-      return { ok: true };
+    try { await releaseMouse(tabId); }
+    finally {
+      await new Promise(resolve => chrome.debugger.detach({ tabId }, resolve));
+      attached.delete(tabId);
+      pressed.delete(tabId);
     }
-    const evaluateGuard = () => cmd(tabId, 'Runtime.evaluate', { expression: guardExpression(x, y, expected), returnByValue: true, awaitPromise: false });
-    let guard = await evaluateGuard();
-    if (!guard || !guard.result || !guard.result.value || !guard.result.value.ok) return { ok: false, blocked: true, error: (guard && guard.result && guard.result.value && guard.result.value.reason) || 'coordinate-guard' };
-    await cmd(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none', pointerType: 'mouse' });
-    guard = await evaluateGuard();
-    if (!guard || !guard.result || !guard.result.value || !guard.result.value.ok) return { ok: false, blocked: true, error: (guard && guard.result && guard.result.value && guard.result.value.reason) || 'coordinate-guard' };
-    await cmd(tabId, 'Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1, pointerType: 'mouse' });
-    await cmd(tabId, 'Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1, pointerType: 'mouse' });
-    return { ok: true };
   }
 
-  async function trustedWheel(tabId, x, y, deltaY, expected) {
+  function inputAllowed(tabId, token) {
+    return run.tabId === tabId && run.runId === token && run.phase === 'running';
+  }
+
+  function queueInput(tabId, token, action) {
+    const task = (inputs.get(tabId) || Promise.resolve()).catch(() => {}).then(async () => {
+      if (!inputAllowed(tabId, token)) return { ok: false, error: 'cancelled' };
+      const alive = () => inputAllowed(tabId, token);
+      return action(alive);
+    });
+    inputs.set(tabId, task);
+    task.then(() => { if (inputs.get(tabId) === task) inputs.delete(tabId); }, () => { if (inputs.get(tabId) === task) inputs.delete(tabId); });
+    return task;
+  }
+
+  async function guardedClick(tabId, expected, alive) {
+    await attach(tabId);
+    if (!alive()) return { ok: false, error: 'cancelled' };
+    const evaluate = async () => {
+      const result = await cmd(tabId, 'Runtime.evaluate', { expression: guardExpression(expected), returnByValue: true });
+      return result && result.result && result.result.value || { ok: false, reason: 'target-unavailable' };
+    };
+    let point = await evaluate();
+    if (!point.ok) return { ok: false, blocked: true, error: point.reason };
+    if (!alive()) return { ok: false, error: 'cancelled' };
+    await cmd(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x: point.x, y: point.y, button: 'none', buttons: 0, pointerType: 'mouse' });
+    point = await evaluate();
+    if (!point.ok) return { ok: false, blocked: true, error: point.reason };
+    if (!alive()) return { ok: false, error: 'cancelled' };
+    pressed.set(tabId, { x: point.x, y: point.y });
+    const startedAt = performance.now();
+    try {
+      await cmd(tabId, 'Input.dispatchMouseEvent', { type: 'mousePressed', x: point.x, y: point.y, button: 'left', buttons: 1, clickCount: 1, pointerType: 'mouse' });
+    } finally {
+      // A failed press can still have reached the page. Always send the release.
+      try { await releaseMouse(tabId); }
+      catch (error) { await releaseMouse(tabId); }
+    }
+    return { ok: true, ageMs: performance.now() - startedAt };
+  }
+
+  async function trustedWheel(tabId, x, y, deltaY, expected, alive) {
     await attach(tabId);
     if (expected && expected.feed) {
       const guard = await cmd(tabId, 'Runtime.evaluate', {
@@ -258,23 +301,26 @@
       });
       if (!guard || !guard.result || !guard.result.value) return { ok: false, blocked: true, error: 'scroller-covered' };
     }
+    if (!alive()) return { ok: false, error: 'cancelled' };
     await cmd(tabId, 'Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY, pointerType: 'mouse' });
     return { ok: true };
   }
 
-  async function trustedType(tabId, text) {
+  async function trustedType(tabId, text, alive) {
     await attach(tabId);
+    if (!alive()) return { ok: false, error: 'cancelled' };
     await cmd(tabId, 'Input.insertText', { text: String(text || '') });
     return { ok: true };
   }
 
   const KEYS = { Escape: { key: 'Escape', code: 'Escape', vk: 27 } };
-  async function trustedKey(tabId, name) {
+  async function trustedKey(tabId, name, alive) {
     const k = KEYS[name];
     if (!k) throw new Error('unknown key: ' + name);
     await attach(tabId);
-    await cmd(tabId, 'Input.dispatchKeyEvent', { type: 'rawKeyDown', key: k.key, code: k.code, windowsVirtualKeyCode: k.vk, nativeVirtualKeyCode: k.vk });
-    await cmd(tabId, 'Input.dispatchKeyEvent', { type: 'keyUp', key: k.key, code: k.code, windowsVirtualKeyCode: k.vk, nativeVirtualKeyCode: k.vk });
+    if (!alive()) return { ok: false, error: 'cancelled' };
+    try { await cmd(tabId, 'Input.dispatchKeyEvent', { type: 'rawKeyDown', key: k.key, code: k.code, windowsVirtualKeyCode: k.vk, nativeVirtualKeyCode: k.vk }); }
+    finally { await cmd(tabId, 'Input.dispatchKeyEvent', { type: 'keyUp', key: k.key, code: k.code, windowsVirtualKeyCode: k.vk, nativeVirtualKeyCode: k.vk }); }
     return { ok: true };
   }
 
@@ -285,34 +331,64 @@
     return preferred || eligible.sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0))[0] || null;
   }
 
-  async function startRun(cfg, preferredTabId) {
-    const tab = await findRunTab(preferredTabId);
-    if (!tab) {
-      broadcastStatus({ ok: false, runTabId: null, running: false, paused: false, phase: 'stopped', statusText: 'open_feed', error: 'open_feed', onFeed: false });
-      return { ok: false, error: 'open_feed' };
-    }
-    if (run.tabId != null && run.tabId !== tab.id) {
-      const oldStatus = await sendTab(run.tabId, { cmd: 'stop' });
-      rememberStatus(oldStatus);
-      await detach(run.tabId);
-    }
-    run = { tabId: tab.id, phase: 'running', runId: run.runId + 1, startedAt: Date.now(), lastError: null, lastStatus: run.lastStatus || null };
-    persistRun();
-    const status = await sendTab(tab.id, { cmd: 'start', cfg });
-    if (!status) {
-      run.phase = 'paused';
-      run.lastError = 'content_unavailable';
+  function startRun(cfg, preferredTabId, resume = false) {
+    if (startTask) return startTask;
+    if (!resume && run.phase === 'running') return Promise.resolve(statusForPopup());
+    const version = ++controlVersion;
+    const task = (async () => {
+      if (stopTask) await stopTask;
+      const tab = await findRunTab(preferredTabId);
+      if (version !== controlVersion) return { ok: false, error: 'cancelled' };
+      if (!tab) return { ok: false, error: 'open_feed' };
+      if (run.tabId != null && run.tabId !== tab.id) {
+        const old = run.tabId;
+        run.phase = 'stopping';
+        await sendTab(old, { cmd: 'stop' });
+        await detach(old);
+      }
+      if (version !== controlVersion) return { ok: false, error: 'cancelled' };
+      run = { ...run, tabId: tab.id, phase: 'starting', runId: run.runId + 1, startedAt: resume ? run.startedAt : Date.now(), lastError: null };
+      const token = run.runId;
+      broadcastStatus({ running: true, paused: false, phase: 'starting', statusText: 'connecting', lastError: null });
+      const ready = await sendTab(tab.id, { cmd: 'getStatus' });
+      if (version !== controlVersion) return { ok: false, error: 'cancelled' };
+      if (!ready || !ready.onFeed) throw new Error(ready ? 'open_feed' : 'content_unavailable');
+      await attach(tab.id);
+      if (version !== controlVersion) return { ok: false, error: 'cancelled' };
+      run.phase = 'running';
+      const status = await sendTab(tab.id, { cmd: resume && ready.paused ? 'resume' : 'start', cfg: PURE.normalizeConfig(cfg), runToken: token, attachMs });
+      if (version !== controlVersion) return { ok: false, error: 'cancelled' };
+      if (!status) throw new Error('content_unavailable');
+      rememberStatus(status);
       persistRun();
-      broadcastStatus({ ok: false, runTabId: tab.id, running: false, paused: true, phase: 'paused', statusText: 'content unavailable', lastError: 'content_unavailable' });
-      return { ok: false, error: 'content_unavailable' };
-    }
-    rememberStatus(status);
-    persistRun();
-    broadcastStatus(Object.assign({ ok: true, runTabId: tab.id, runId: run.runId }, run.lastStatus));
-    return Object.assign({ ok: true, runTabId: tab.id, runId: run.runId }, status);
+      broadcastStatus(statusForPopup());
+      return statusForPopup();
+    })().catch(async error => {
+      if (version !== controlVersion) return { ok: false, error: 'cancelled' };
+      run.phase = 'paused';
+      run.lastError = String(error.message || error);
+      await detach(run.tabId);
+      run.lastStatus = { ...(run.lastStatus || {}), running: false, paused: true, phase: 'paused', statusText: 'paused', lastError: run.lastError };
+      persistRun();
+      broadcastStatus(statusForPopup());
+      return { ...statusForPopup(), ok: false, error: run.lastError };
+    });
+    startTask = task;
+    task.finally(() => { if (startTask === task) startTask = null; });
+    return task;
   }
 
-  async function stopRun() {
+  function stopRun() {
+    if (stopTask) return stopTask;
+    ++controlVersion;
+    run.phase = 'stopping';
+    const task = finishStop();
+    stopTask = task;
+    task.then(() => { if (stopTask === task) stopTask = null; }, () => { if (stopTask === task) stopTask = null; });
+    return task;
+  }
+
+  async function finishStop() {
     const tabId = run.tabId;
     const finalStatus = tabId != null ? await sendTab(tabId, { cmd: 'stop' }) : null;
     rememberStatus(finalStatus);
@@ -382,7 +458,7 @@
       run.phase = 'paused';
       run.lastError = 'debugger_lost';
       persistRun();
-      sendTab(tabId, { cmd: 'debuggerLost' });
+      sendTab(tabId, { cmd: 'debuggerLost', runToken: run.runId });
     }
   });
 
@@ -407,10 +483,10 @@
       return;
     }
     if (msg.cmd === 'run.start') { startRun(msg.cfg || {}, msg.preferredTabId).then(sendResponse); return true; }
-    if (msg.cmd === 'run.stop') { stopRun().then(sendResponse); return true; }
+    if (msg.cmd === 'run.stop') { stopRun().then(sendResponse, error => sendResponse({ ok: false, error: String(error) })); return true; }
     if (msg.cmd === 'run.resume') {
       if (run.tabId == null) { sendResponse({ ok: false, error: 'no_run' }); return; }
-      sendTab(run.tabId, { cmd: 'resume' }).then((response) => sendResponse(Object.assign({ ok: true }, response || {})));
+      startRun(msg.cfg || {}, run.tabId, true).then(sendResponse);
       return true;
     }
     if (msg.cmd === 'run.status') {
@@ -422,9 +498,16 @@
       return true;
     }
     if (msg.cmd === 'config.save') {
-      chrome.storage.local.set({ cfg: msg.cfg || {} });
-      sendTab(run.tabId, { cmd: 'saveCfg', cfg: msg.cfg || {} }).then(() => sendResponse({ ok: true }));
+      const cfg = PURE.normalizeConfig(msg.cfg);
+      chrome.storage.local.set({ cfg }, () => {
+        if (chrome.runtime.lastError) { sendResponse({ ok: false, error: chrome.runtime.lastError.message }); return; }
+        sendTab(run.tabId, { cmd: 'saveCfg', cfg }).then(() => sendResponse({ ok: true }));
+      });
       return true;
+    }
+    if (['attempt.arm', 'attempt.cancel', 'trustedClick', 'trustedWheel', 'trustedType', 'trustedKey', 'detachDebugger'].includes(msg.cmd) &&
+        (senderTabId !== run.tabId || msg.runToken !== run.runId || (msg.cmd !== 'detachDebugger' && !inputAllowed(tabId, msg.runToken)))) {
+      sendResponse({ ok: false, error: 'cancelled' }); return;
     }
     if (msg.cmd === 'attempt.arm') {
       if (tabId == null) { sendResponse({ ok: false, error: 'no_tab' }); return; }
@@ -435,12 +518,12 @@
     if (msg.cmd === 'attempt.cancel') { if (tabId != null) armed.delete(tabId); sendResponse({ ok: true }); return; }
     if (msg.cmd === 'trustedClick') {
       if (tabId == null) { sendResponse({ ok: false, error: 'no_tab' }); return; }
-      guardedClick(tabId, Number(msg.x), Number(msg.y), msg.expected || {}).then(sendResponse, (e) => sendResponse({ ok: false, error: String(e && e.message || e) }));
+      queueInput(tabId, msg.runToken, alive => guardedClick(tabId, msg.expected || {}, alive)).then(sendResponse, (e) => sendResponse({ ok: false, error: String(e && e.message || e) }));
       return true;
     }
     if (msg.cmd === 'trustedWheel' || msg.cmd === 'trustedType' || msg.cmd === 'trustedKey') {
       if (tabId == null) { sendResponse({ ok: false, error: 'no_tab' }); return; }
-      const task = msg.cmd === 'trustedWheel' ? trustedWheel(tabId, Number(msg.x), Number(msg.y), Number(msg.deltaY), msg.expected) : msg.cmd === 'trustedType' ? trustedType(tabId, msg.text) : trustedKey(tabId, msg.key);
+      const task = queueInput(tabId, msg.runToken, alive => msg.cmd === 'trustedWheel' ? trustedWheel(tabId, Number(msg.x), Number(msg.y), Number(msg.deltaY), msg.expected, alive) : msg.cmd === 'trustedType' ? trustedType(tabId, msg.text, alive) : trustedKey(tabId, msg.key, alive));
       task.then(sendResponse, (e) => sendResponse({ ok: false, error: String(e && e.message || e) }));
       return true;
     }
@@ -452,6 +535,9 @@
       sendResponse({ ok: true });
       return;
     }
-    if (msg.cmd === 'detachDebugger') { detach(tabId).then(() => sendResponse({ ok: true })); return true; }
+    if (msg.cmd === 'detachDebugger') {
+      if (run.phase !== 'stopping') run.phase = msg.paused ? 'paused' : 'stopped';
+      detach(tabId).then(() => sendResponse({ ok: true }), error => sendResponse({ ok: false, error: String(error) })); return true;
+    }
   });
 })();

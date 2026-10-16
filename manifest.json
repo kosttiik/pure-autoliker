@@ -1,17 +1,30 @@
 {
   "manifest_version": 3,
   "name": "Pure Auto-Liker",
-  "version": "3.0.1",
-  "description": "Auto-likes for the pure.app feed: skips already-liked profiles, rate limiting, auto location filter (including arbitrary cities), speed presets.",
-  "permissions": ["storage", "activeTab", "debugger"],
-  "host_permissions": ["https://pure.app/*"],
+  "version": "4.0.0",
+  "description": "Auto-likes for pure.app with fixed intervals, confirmed reaction tracking, a live queue and compact controls.",
+  "permissions": [
+    "storage",
+    "activeTab",
+    "debugger"
+  ],
+  "host_permissions": [
+    "https://pure.app/*"
+  ],
   "background": {
     "service_worker": "src/background.js"
   },
   "content_scripts": [
     {
-      "matches": ["https://pure.app/app/*"],
-      "js": ["src/i18n.js", "src/selectors.js", "src/content.js"],
+      "matches": [
+        "https://pure.app/app/*"
+      ],
+      "js": [
+        "src/config.js",
+        "src/i18n.js",
+        "src/selectors.js",
+        "src/content.js"
+      ],
       "run_at": "document_idle"
     }
   ],

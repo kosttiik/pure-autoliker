@@ -1,0 +1,122 @@
+{
+  "manifest.json": {
+    "mtime": 1792155046.616269,
+    "seen": 1792155679.47704,
+    "ast_hash": "6200a777b60e1c9e0ac7cb607129ec52",
+    "semantic_hash": "6200a777b60e1c9e0ac7cb607129ec52"
+  },
+  "package.json": {
+    "mtime": 1792153616.3860834,
+    "seen": 1792155679.477041,
+    "ast_hash": "b329284b73b66314de65d695941304de",
+    "semantic_hash": "b329284b73b66314de65d695941304de"
+  },
+  "site/app.js": {
+    "mtime": 1792155516.2725232,
+    "seen": 1792155679.477042,
+    "ast_hash": "ae452635fcd9788019768294d225676e",
+    "semantic_hash": "ae452635fcd9788019768294d225676e"
+  },
+  "site/demo.js": {
+    "mtime": 1792156342.8532104,
+    "seen": 1792156525.518125,
+    "ast_hash": "a8652568885d62e0572283956eb2132b",
+    "semantic_hash": "a8652568885d62e0572283956eb2132b"
+  },
+  "src/background.js": {
+    "mtime": 1792155417.7204382,
+    "seen": 1792155679.477043,
+    "ast_hash": "77c72aa7c5235046cc146ed1a04135a8",
+    "semantic_hash": "77c72aa7c5235046cc146ed1a04135a8"
+  },
+  "src/config.js": {
+    "mtime": 1792155978.5509186,
+    "seen": 1792156525.518126,
+    "ast_hash": "26ae2bb07627f8132d4da6db6dc64515",
+    "semantic_hash": "26ae2bb07627f8132d4da6db6dc64515"
+  },
+  "src/content.js": {
+    "mtime": 1792156417.2575316,
+    "seen": 1792156525.5181272,
+    "ast_hash": "4fd55be90cdfecaf5ee54710c9cb5765",
+    "semantic_hash": "4fd55be90cdfecaf5ee54710c9cb5765"
+  },
+  "src/i18n.js": {
+    "mtime": 1792156258.5208194,
+    "seen": 1792156525.5181272,
+    "ast_hash": "ff5b91347d93333dc8c5b81e333b64d4",
+    "semantic_hash": "ff5b91347d93333dc8c5b81e333b64d4"
+  },
+  "src/popup.js": {
+    "mtime": 1792156417.2576973,
+    "seen": 1792156525.5181282,
+    "ast_hash": "f83621d81d3938dfb8dba1dd3a1595fb",
+    "semantic_hash": "f83621d81d3938dfb8dba1dd3a1595fb"
+  },
+  "src/selectors.js": {
+    "mtime": 1792155417.7207716,
+    "seen": 1792155679.47705,
+    "ast_hash": "393214b9582bf0a7174adc5a06706f0d",
+    "semantic_hash": "393214b9582bf0a7174adc5a06706f0d"
+  },
+  "tests/preview.mjs": {
+    "mtime": 1792154461.6943254,
+    "seen": 1792155679.4770508,
+    "ast_hash": "c95e74234b69f9e8abce75138a08cf64",
+    "semantic_hash": "c95e74234b69f9e8abce75138a08cf64"
+  },
+  "tests/runtime.test.mjs": {
+    "mtime": 1792156417.2579634,
+    "seen": 1792156525.5181289,
+    "ast_hash": "106fb82490e330eecec12c79ac124f6f",
+    "semantic_hash": "106fb82490e330eecec12c79ac124f6f"
+  },
+  "tests/site.test.mjs": {
+    "mtime": 1792156342.8534272,
+    "seen": 1792156525.5181298,
+    "ast_hash": "df8b1642ba1f2884fda46451779525b0",
+    "semantic_hash": "df8b1642ba1f2884fda46451779525b0"
+  },
+  "tests/ui-fixtures.mjs": {
+    "mtime": 1792154088.6708622,
+    "seen": 1792155679.477052,
+    "ast_hash": "e655ee9341dbfb760100697018cccefd",
+    "semantic_hash": "e655ee9341dbfb760100697018cccefd"
+  },
+  "CHANGELOG.md": {
+    "mtime": 1792154697.588607,
+    "seen": 1792155679.477052,
+    "ast_hash": "32845a4306bed4cb5263fd25ec3cbd20",
+    "semantic_hash": "32845a4306bed4cb5263fd25ec3cbd20"
+  },
+  "README.md": {
+    "mtime": 1792155257.6888852,
+    "seen": 1792155679.477052,
+    "ast_hash": "795e9ccee537f7c06b5567aebea49211",
+    "semantic_hash": "795e9ccee537f7c06b5567aebea49211"
+  },
+  "site/index.html": {
+    "mtime": 1792155495.7870185,
+    "seen": 1792155679.477053,
+    "ast_hash": "0939e6662aa6d3be33e1f2c621c4b79a",
+    "semantic_hash": "0939e6662aa6d3be33e1f2c621c4b79a"
+  },
+  "site/robots.txt": {
+    "mtime": 1783343198.0796082,
+    "seen": 1792155679.477053,
+    "ast_hash": "684c6bc4e414e5247646ea2891baaa24",
+    "semantic_hash": "684c6bc4e414e5247646ea2891baaa24"
+  },
+  "src/popup.html": {
+    "mtime": 1792155553.657593,
+    "seen": 1792155679.4770539,
+    "ast_hash": "e6e929437fe9c0ee5611957205f3da65",
+    "semantic_hash": "e6e929437fe9c0ee5611957205f3da65"
+  },
+  "build/build.mjs": {
+    "mtime": 1792154435.3533978,
+    "seen": 1792156525.518131,
+    "ast_hash": "abcc65810577f9b669064005671be1cc",
+    "semantic_hash": "abcc65810577f9b669064005671be1cc"
+  }
+}

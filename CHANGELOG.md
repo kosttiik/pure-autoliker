@@ -1,5 +1,16 @@
 # Changelog
 
+## 4.0.0 — 2026-10-16
+
+- Attach debugging during startup; serialize input and guarantee release before detaching.
+- Validate each heart against one profile and the current hit target. Ignore match banners and recover from an open chat.
+- Replace random delay ranges with exact like/scroll intervals, sliders and quick values. Use event-driven progress and a bounded request queue without catch-up bursts.
+- Keep HTTP 2xx confirmations, daily limits and pauses on CAPTCHA/401/403/429.
+- Add an 800×600 full window and 380×440 compact view, description-only queue entries, animated status icons, accessible notifications and Phosphor Light icons.
+- Migrate settings to schema 4 and collect expired/invalid local history without resetting counters or location.
+- Rebuild the bilingual website with interactive components copied from the extension.
+- Add production-code runtime tests and development-only stress fixtures.
+
 ## 3.0.1 — 2026-08-25
 
 - Reworked the popup into a fixed 420×600 live-session cockpit with a stable
