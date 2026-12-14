@@ -1,5 +1,13 @@
 (function () {
   const en = {
+    topics: 'Topics',
+    tag_pace: 'Like interval',
+    tag_queue: 'Pure like queue',
+    tag_compact: 'Compact mode',
+    tag_install: 'Install in Chrome',
+    tag_browsers: 'Supported browsers',
+    tag_limits: 'Pure limits',
+
     nav_features: 'Features', nav_install: 'Install',
     hero_title: 'Auto-likes<br>for Pure',
     hero_copy: 'A browser extension that likes profiles in the pure.app feed at your chosen interval. The queue shows which likes Pure has confirmed.',
@@ -50,7 +58,7 @@
     frame.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
   };
   const observer = new ResizeObserver(entries => entries.forEach(entry => resizeDemo(entry.target)));
-  demos.forEach(wrapper => observer.observe(wrapper));
+  demos.forEach(wrapper => { resizeDemo(wrapper); observer.observe(wrapper); });
   window.addEventListener('message', event => {
     if (event.origin !== location.origin || event.data?.type !== 'pure-demo-size') return;
     const wrapper = demos.find(item => item.querySelector('iframe').contentWindow === event.source);
@@ -112,11 +120,12 @@
       else if (element.dataset.i18nHtml || key === 'hero_note') element.innerHTML = messages[key] || '';
       else element.textContent = messages[key] || '';
     });
-    document.title = lang === 'ru' ? 'Pure Auto-Liker — автолайки для Pure в вашем темпе' : 'Pure Auto-Liker — auto-likes for Pure at your pace';
+    document.title = lang === 'ru' ? 'Pure Auto-Liker — автолайки для Pure в Chrome и других браузерах' : 'Pure Auto-Liker — auto-likes for Pure at your pace';
     document.querySelector('#langBtn').textContent = lang === 'ru' ? 'EN' : 'RU';
     const url = new URL(location.href); url.searchParams.set('lang', lang); history.replaceState(null, '', url);
     demos.forEach(wrapper => {
       const frame = wrapper.querySelector('iframe');
+      frame.dataset.src ||= frame.getAttribute('src');
       const url = new URL(frame.dataset.src, location.href); url.searchParams.set('lang', lang);
       if (wrapper.closest('.hero-screen') && matchMedia('(max-width: 600px)').matches) url.searchParams.set('compact', '1');
       if (frame.src !== url.href) frame.src = url.href;
@@ -125,5 +134,9 @@
     animate();
   }
   document.querySelector('#langBtn').addEventListener('click', () => applyLanguage(lang === 'ru' ? 'en' : 'ru'));
+  document.querySelectorAll('.topics a').forEach(link => link.addEventListener('click', () => {
+    const target = document.querySelector(link.hash);
+    if (target?.tagName === 'DETAILS') target.open = true;
+  }));
   applyLanguage(lang);
 })();

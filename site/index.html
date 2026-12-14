@@ -10,9 +10,8 @@
 <meta name="google-site-verification" content="h4A57wDC_tOQxOcgifgmwHPV6qtdcueW7elA45DTRYM" />
 <meta name="yandex-verification" content="f6edbfb80adaf2b7" />
 
-<title>Pure Auto-Liker — автолайки для Pure в вашем темпе · pure.app бот</title>
-<meta name="description" content="Pure Auto-Liker — бесплатное open-source расширение для Chrome, Brave, Edge, Opera, Vivaldi и Яндекс.Браузера, которое само лайкает новые анкеты в ленте pure.app. Фиксированный интервал, очередь подтверждений, компактный режим и фильтр по городу. Free MV3 browser extension that auto-likes the pure.app feed.">
-<meta name="keywords" content="pure auto liker, pure autoliker, pure auto-liker, автолайкер pure, пьюр автолайкер, пьюр автолайки, пьюр автолайк, пур автолайкер, автолайки пьюр, автолайк пьюр, лайки пьюр, pure app автолайк, pure.app бот, пьюр бот, бот пьюр, авто лайки pure, авто-лайки pure, автолайки pure, pure autoliker github, kosttiik pure autoliker, автоматизация лайков pure, автоматизация пьюр, расширение pure, расширение пьюр, chrome extension pure, brave extension pure, edge extension pure, opera extension, vivaldi extension, arc browser extension, яндекс браузер pure, пьюр яндекс браузер, pure dating automation, auto like bot, like bot pure, pure знакомства бот, пьюр знакомства, mv3 extension, manifest v3, chrome devtools protocol, open source dating bot, like automation, свайпы pure, свайпы пьюр, pure feed liker, pure app liker, скачать автолайкер pure, download pure autoliker, бесплатный автолайкер pure, pure app бот скачать">
+<title>Pure Auto-Liker — автолайки для Pure в Chrome и других браузерах</title>
+<meta name="description" content="Бесплатное расширение для Pure. Выберите город, задайте паузу между лайками и следите за подтверждениями. Попробуйте демо или скачайте ZIP для установки.">
 <meta name="author" content="kosttiik">
 <meta name="robots" content="index, follow, max-image-preview:large">
 <meta name="google" content="notranslate">
@@ -24,8 +23,8 @@
 
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Pure Auto-Liker">
-<meta property="og:title" content="Pure Auto-Liker — автолайки для Pure в вашем темпе">
-<meta property="og:description" content="Open-source MV3 расширение для Chrome, Brave, Edge, Opera, Vivaldi и Яндекс.Браузера: автолайки в ленте pure.app. Только новые анкеты, точные интервалы, очередь лайков и компактный режим.">
+<meta property="og:title" content="Pure Auto-Liker — автолайки для Pure в Chrome и других браузерах">
+<meta property="og:description" content="Бесплатное расширение для Pure. Выберите город, задайте паузу между лайками и следите за подтверждениями. Попробуйте демо или скачайте ZIP для установки.">
 <meta property="og:url" content="https://kosttiik.github.io/pure-autoliker/">
 <meta property="og:image" content="https://kosttiik.github.io/pure-autoliker/og.png">
 <meta property="og:image:width" content="1200">
@@ -35,8 +34,8 @@
 <meta property="og:locale:alternate" content="en_US">
 
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Pure Auto-Liker — автолайки для Pure в вашем темпе">
-<meta name="twitter:description" content="Open-source MV3 расширение: автолайки в ленте pure.app. Chrome · Brave · Edge · Opera · Яндекс. Только новые анкеты, человечный темп, фильтр по городу.">
+<meta name="twitter:title" content="Pure Auto-Liker — автолайки для Pure в Chrome и других браузерах">
+<meta name="twitter:description" content="Бесплатное расширение для Pure. Выберите город, задайте паузу между лайками и следите за подтверждениями. Попробуйте демо или скачайте ZIP для установки.">
 <meta name="twitter:image" content="https://kosttiik.github.io/pure-autoliker/og.png">
 
 <link rel="icon" href="favicon.ico?v=4.2.0" sizes="any">
@@ -49,7 +48,7 @@
 
 <link rel="preload" href="fonts/CabinetGrotesk-Bold.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="fonts/Geologica.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="styles.css?v=5">
 
 <script type="application/ld+json">
 {
@@ -68,10 +67,11 @@
   "name": "Pure Auto-Liker",
   "operatingSystem": "Chrome, Brave, Microsoft Edge, Opera, Vivaldi, Yandex Browser (Chromium, Manifest V3)",
   "applicationCategory": "BrowserApplication",
-  "description": "Бесплатное open-source расширение для браузера, которое само лайкает новые анкеты в ленте pure.app — с фиксированным интервалом, очередью подтверждений и фильтром по городу.",
+  "description": "Бесплатное расширение для Pure. Выберите город, задайте паузу между лайками и следите за подтверждениями. Попробуйте демо или скачайте ZIP для установки.",
+  "softwareVersion": "4.2.0",
   "license": "https://www.gnu.org/licenses/gpl-3.0.html",
   "url": "https://kosttiik.github.io/pure-autoliker/",
-  "downloadUrl": "pure-auto-liker-v4.2.0.zip",
+  "downloadUrl": "https://kosttiik.github.io/pure-autoliker/pure-auto-liker-v4.2.0.zip",
   "codeRepository": "https://github.com/kosttiik/pure-autoliker",
   "author": { "@type": "Person", "name": "kosttiik", "url": "https://github.com/kosttiik" },
   "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
@@ -88,23 +88,23 @@
     <a class="source" href="https://github.com/kosttiik/pure-autoliker" target="_blank" rel="noopener">GitHub</a>
   </header>
   <section class="hero container">
-    <div class="hero-copy"><div class="edition">Chrome &nbsp; / &nbsp; MV3 &nbsp; · &nbsp; v4.2.0</div><h1 data-i18n-html="hero_title">Автолайки<br>для Pure</h1><p data-i18n="hero_copy">Расширение ставит лайки в ленте pure.app с выбранным интервалом. В очереди видно, какие лайки Pure уже подтвердил.</p>
+    <div class="hero-copy"><div class="edition">Chrome &nbsp; / &nbsp; MV3 &nbsp; · &nbsp; v4.2.0</div><h1 data-i18n-html="hero_title">Автолайки<br>для Pure</h1><p data-i18n="hero_copy">Выберите, как часто ставить лайки в ленте Pure. Расширение покажет, какие лайки уже подтверждены.</p>
       <div class="cta-row"><a class="button primary" href="pure-auto-liker-v4.2.0.zip" ><span data-i18n="download">Скачать расширение</span><span class="button-island"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#download-simple"/></svg></span></a><a class="button secondary" href="#install" data-i18n="install_link">Как установить</a></div>
     </div>
-    <figure class="hero-screen"><div class="extension-demo" data-width="800" data-height="600"><iframe data-src="demo/popup.html?lang=ru" title="Pure Auto-Liker — интерактивная демонстрация" width="800" height="600"></iframe></div><figcaption data-i18n="screen_caption">Интерактивная демонстрация. Можно менять настройки и запустить пример очереди.</figcaption></figure>
+    <figure class="hero-screen"><div class="extension-demo" data-width="800" data-height="600"><iframe src="demo/popup.html?v=5&amp;lang=ru" title="Pure Auto-Liker — интерактивная демонстрация" width="800" height="600"></iframe></div><figcaption data-i18n="screen_caption">Попробуйте изменить интервал и нажмите «Запустить». В демо лайки никуда не отправляются.</figcaption></figure>
   </section>
   <div class="marquee" aria-hidden="true"><div>PURE / YOUR FEED, YOUR PACE / PURE / YOUR FEED, YOUR PACE / PURE / YOUR FEED, YOUR PACE /</div></div>
   <section class="features container" id="features">
     <h2 data-i18n-html="features_title">Как работают<br>автолайки</h2>
     <div class="bento">
-      <article class="feature feature-pace"><div class="pace-example" aria-hidden="true"><svg class="icon"><use href="assets/icons.svg#clock-countdown"/></svg><span>60 ms</span><i></i></div><h3 data-i18n="pace_title">Интервал, который выбираете вы</h3><p data-i18n="pace_text">Ползунок, точное число и быстрые значения. Никаких случайных длинных пауз. Время проверки кнопки входит в интервал.</p></article>
-      <article class="feature feature-queue"><div class="queue-demo" aria-hidden="true"><svg class="icon"><use href="assets/icons.svg#paper-plane-tilt"/></svg><i></i><svg class="icon"><use href="assets/icons.svg#hourglass-medium"/></svg><i></i><svg class="icon confirmed"><use href="assets/icons.svg#check-circle"/></svg></div><h3 data-i18n="queue_title">Видно, что произошло с лайком</h3><p data-i18n="queue_text">Отправка, ожидание ответа и подтверждение — для каждой анкеты. Счётчик растёт только после успешного ответа Pure.</p></article>
+      <article class="feature feature-pace"><div class="pace-example" aria-hidden="true"><svg class="icon"><use href="assets/icons.svg#clock-countdown"/></svg><span>60 ms</span><i></i></div><h3 data-i18n="pace_title">Пауза между лайками</h3><p data-i18n="pace_text">Передвиньте ползунок или введите интервал в миллисекундах. Время на проверку кнопки уже входит в интервал.</p></article>
+      <article id="queue" class="feature feature-queue"><div class="queue-demo" aria-hidden="true"><svg class="icon"><use href="assets/icons.svg#paper-plane-tilt"/></svg><i></i><svg class="icon"><use href="assets/icons.svg#hourglass-medium"/></svg><i></i><svg class="icon confirmed"><use href="assets/icons.svg#check-circle"/></svg></div><h3 data-i18n="queue_title">Очередь лайков</h3><p data-i18n="queue_text">Рядом с каждой анкетой видно, отправлен ли лайк. Счётчик меняется, когда Pure подтвердит отправку.</p></article>
       <article class="feature feature-control"><h3 data-i18n="control_title">Проверка кнопки перед нажатием</h3><p data-i18n="control_text">Перед нажатием расширение заново находит сердце нужной анкеты. Уведомления не нажимает. Если открылся чат, возвращается в ленту.</p><svg class="control-arrow icon" aria-hidden="true"><use href="assets/icons.svg#heart-straight"/></svg></article>
     </div>
   </section>
   <section class="showcase container" id="workflow">
-    <div class="showcase-copy"><h2 data-i18n-html="compact_title">Лента остаётся<br>в поле зрения.</h2><p class="reveal-text" data-i18n="compact_copy">Настройте расширение в полном окне. Переключитесь в компактный вид, чтобы видеть анкеты за ним. Очередь и управление остаются под рукой.</p><p class="quiet" data-i18n="storage_copy">История подтверждений хранится до 24 часов. Просроченные и повреждённые записи очищаются автоматически.</p></div>
-    <div class="screens-stack"><figure class="screen-full"><div class="extension-demo" data-width="800" data-height="600"><iframe data-src="demo/popup.html?lang=ru" title="Pure Auto-Liker — полный вид" width="800" height="600" loading="lazy"></iframe></div></figure><figure class="screen-compact"><div class="extension-demo" data-width="380" data-height="504"><iframe data-src="demo/popup.html?lang=ru&compact=1" title="Pure Auto-Liker — компактный вид" width="380" height="504" loading="lazy"></iframe></div></figure></div>
+    <div class="showcase-copy"><h2 data-i18n-html="compact_title">Компактный<br>режим</h2><p class="reveal-text" data-i18n="compact_copy">Настройте расширение в полном окне, затем сверните его. Так вы увидите больше анкет. Очередь и кнопки запуска и остановки останутся на экране.</p><p class="quiet" data-i18n="storage_copy">История подтверждений хранится до 24 часов. Просроченные и повреждённые записи очищаются автоматически.</p></div>
+    <div class="screens-stack"><figure class="screen-full"><div class="extension-demo" data-width="800" data-height="600"><iframe src="demo/popup.html?v=5&amp;lang=ru" title="Pure Auto-Liker — полный вид" width="800" height="600" loading="lazy"></iframe></div></figure><figure class="screen-compact"><div class="extension-demo" data-width="380" data-height="504"><iframe src="demo/popup.html?v=5&amp;lang=ru&amp;compact=1" title="Pure Auto-Liker — компактный вид" width="380" height="504" loading="lazy"></iframe></div></figure></div>
   </section>
   <section class="install container" id="install">
     <h2 data-i18n-html="install_title">Как установить<br>расширение</h2>
@@ -117,11 +117,22 @@
   <section class="faq container" id="faq"><h2 data-i18n="faq_title">Перед запуском</h2>
     <details><summary data-i18n="faq_debug_q">Зачем баннер отладки?</summary><p data-i18n="faq_debug_a">Pure принимает настоящие события ввода. Расширение отправляет их через интерфейс отладки браузера, поэтому появляется системный баннер. Не закрывайте его и не открывайте DevTools во время сессии.</p></details>
     <details><summary data-i18n="faq_time_q">Почему фактический интервал иногда больше?</summary><p data-i18n="faq_time_a">Настройка задаёт интервал между началами действий. Загрузка страницы, перекрытая кнопка и задержки браузера могут увеличить его. Расширение не догоняет пропущенные интервалы серией кликов.</p></details>
-    <details><summary data-i18n="faq_browser_q">Какие браузеры поддерживаются?</summary><p data-i18n="faq_browser_a">Chrome, Brave, Edge, Opera, Vivaldi и Яндекс.Браузер — браузеры на Chromium с поддержкой Manifest V3.</p></details>
-    <details><summary data-i18n="faq_limits_q">Есть ли ограничения?</summary><p data-i18n="faq_limits_a">Автоматизация может противоречить правилам Pure. При CAPTCHA и ответах 401, 403 или 429 расширение останавливается. Защиту сайта не обходит.</p></details>
+    <details id="browsers"><summary data-i18n="faq_browser_q">Какие браузеры поддерживаются?</summary><p data-i18n="faq_browser_a">Chrome, Brave, Edge, Opera, Vivaldi и Яндекс.Браузер — браузеры на Chromium с поддержкой Manifest V3.</p></details>
+    <details id="limits"><summary data-i18n="faq_limits_q">Есть ли ограничения?</summary><p data-i18n="faq_limits_a">Автоматизация может противоречить правилам Pure. При CAPTCHA и ответах 401, 403 или 429 расширение останавливается. Защиту сайта не обходит.</p></details>
   </section>
+  <nav class="topics container" aria-labelledby="topics-title">
+    <h2 id="topics-title" data-i18n="topics">Темы</h2>
+    <div>
+      <a href="#features" data-i18n="tag_pace">Интервал между лайками</a>
+      <a href="#queue" data-i18n="tag_queue">Очередь лайков Pure</a>
+      <a href="#workflow" data-i18n="tag_compact">Компактный режим</a>
+      <a href="#install" data-i18n="tag_install">Установка в Chrome</a>
+      <a href="#browsers" data-i18n="tag_browsers">Поддерживаемые браузеры</a>
+      <a href="#limits" data-i18n="tag_limits">Ограничения Pure</a>
+    </div>
+  </nav>
   <footer class="final-cta"><div class="container"><h2 data-i18n-html="final_title">Установите<br>расширение</h2><a class="button primary" href="pure-auto-liker-v4.2.0.zip" ><span data-i18n="download">Скачать расширение</span><span class="button-island"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#download-simple"/></svg></span></a><div class="footer-line"><a class="brand" href="#top">pure<span>/</span>liker</a><span>GPL-3.0 · 4.2.0</span><a href="https://github.com/kosttiik/pure-autoliker" target="_blank" rel="noopener">GitHub</a></div></div></footer>
 </main>
-<script src="vendor/gsap.min.js"></script><script src="vendor/ScrollTrigger.min.js"></script><script src="app.js"></script>
+<script src="vendor/gsap.min.js"></script><script src="vendor/ScrollTrigger.min.js"></script><script src="app.js?v=5"></script>
 </body>
 </html>

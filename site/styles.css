@@ -13,7 +13,7 @@
 @media(max-width:1000px){.hero{gap:28px}.hero h1{font-size:clamp(40px,5.3vw,62px)}.cta-row{flex-wrap:wrap}.hero-copy>p{font-size:14px}}
 @media(max-width:800px){.nav{margin-top:16px;padding:0 16px;height:60px;border-radius:14px}.hero{grid-template-columns:1fr;padding:48px 0 70px;gap:36px}.hero h1{font-size:clamp(42px,8.5vw,62px)}.hero-copy>p{font-size:16px;max-width:520px}.hero-screen{max-width:680px;margin:0 auto}.feature p,details p{font-size:15px}.feature-control h3{max-width:none}.screens-stack{padding-bottom:20px}.screen-compact{margin:24px auto 0;width:min(380px,100%);transform:none}.showcase-copy p{font-size:16px}}
 
-.extension-demo{position:relative;width:100%;aspect-ratio:4/3;overflow:hidden;background:#e5dfd2}.extension-demo[data-width="380"]{aspect-ratio:380/504}.extension-demo iframe{position:absolute;left:0;top:0;border:0;background:transparent;opacity:0;transform-origin:top left;max-width:none}.extension-demo iframe[data-ready]{opacity:1}
+.extension-demo{position:relative;width:100%;aspect-ratio:4/3;overflow:hidden;background:#e5dfd2}.extension-demo[data-width="380"]{aspect-ratio:380/504}.extension-demo iframe{position:absolute;left:0;top:0;border:0;background:transparent;transform-origin:top left;max-width:none}
 
 @media(max-width:600px){.hero-screen .extension-demo{aspect-ratio:380/504}}
 
@@ -51,3 +51,10 @@ details:has(summary:focus-visible)::details-content{transition:none}
 .feature .queue-demo svg:last-child{transition-delay:130ms}
 .feature:hover .control-arrow{transform:rotate(-12deg) scale(1.18)}
 @media(prefers-reduced-motion:reduce){.extension-demo:before,.extension-demo:after,.pace-example i:after{transition:none}}
+
+.topics{display:flex;align-items:baseline;gap:24px;padding:32px 0 56px;border-top:1px solid var(--line)}
+.topics h2{font:600 16px Geologica,sans-serif;letter-spacing:normal}
+.topics div{display:flex;flex-wrap:wrap;gap:8px}
+.topics a{display:inline-flex;align-items:center;padding:9px 15px;border:1px solid var(--line);border-radius:24px;font-size:13px;transition:background .18s,color .18s}
+.topics a:is(:hover,:focus-visible){color:white;background:var(--accent);border-color:var(--accent)}
+@media(max-width:600px){.topics{display:grid;gap:14px}}

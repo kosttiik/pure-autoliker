@@ -1,5 +1,6 @@
 /* Pure Auto-Liker — live session cockpit, settings and status stream. */
 (function () {
+  const chrome = window.__PURE_DEMO_API__ || window.chrome;
   const I = window.__PURE_I18N;
   const iconMarkup = name => '<svg class="icon" viewBox="0 0 256 256" aria-hidden="true"><use href="#' + name + '"/></svg>';
   const sliders = { intervalMs: 'intervalRange', scrollIntervalMs: 'scrollRange' };

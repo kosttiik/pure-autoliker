@@ -31,7 +31,7 @@ for (const file of ["popup.html", "popup.css", "popup.js", "config.js", "i18n.js
   cpSync(join(root, "src", file), join(DEMO, file), { recursive: true });
 }
 const popup = readFileSync(join(DEMO, "popup.html"), "utf8");
-writeFileSync(join(DEMO, "popup.html"), popup.replace('</head>', '<link rel="stylesheet" href="demo.css"></head>').replace('<script src="config.js">', '<script src="demo.js"></script><script src="config.js">'));
+writeFileSync(join(DEMO, "popup.html"), popup.replace('src="popup.js"', 'src="popup.js?v=5"').replace('</head>', '<link rel="stylesheet" href="demo.css"></head>').replace('<script src="config.js">', '<script src="demo.js?v=5"></script><script src="config.js">'));
 for (const file of ["demo.js", "demo.css"]) cpSync(join(SRC, file), join(DEMO, file));
 const { version } = JSON.parse(readFileSync(join(root, "manifest.json"), "utf8"));
 const archive = `pure-auto-liker-v${version}.zip`;

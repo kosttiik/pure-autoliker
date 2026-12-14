@@ -9,9 +9,9 @@ const read = path => readFileSync(new URL(path, root), 'utf8');
 test('site build reuses extension components and contains no screenshot UI', () => {
   execFileSync(process.execPath, ['build/build.mjs'], { cwd: root });
   for (const file of ['popup.css', 'popup.js', 'config.js', 'i18n.js']) assert.equal(read('dist/demo/' + file), read('src/' + file));
-  assert.equal(read('dist/demo/popup.html'), read('src/popup.html').replace('</head>', '<link rel="stylesheet" href="demo.css"></head>').replace('<script src="config.js">', '<script src="demo.js"></script><script src="config.js">'));
+  assert.equal(read('dist/demo/popup.html'), read('src/popup.html').replace('src="popup.js"', 'src="popup.js?v=5"').replace('</head>', '<link rel="stylesheet" href="demo.css"></head>').replace('<script src="config.js">', '<script src="demo.js?v=5"></script><script src="config.js">'));
   assert.doesNotMatch(read('site/index.html'), /popup-(?:full|compact)\.jpg/);
-  assert.match(read('dist/demo/popup.html'), /<script src="demo\.js">/);
+  assert.match(read('dist/demo/popup.html'), /<script src="demo\.js\?v=5">/);
   for (const path of ['demo/fonts/Geologica.woff2', 'demo/vendor/gsap.min.js', 'fonts/CabinetGrotesk-Bold.woff2', 'vendor/ScrollTrigger.min.js']) assert.ok(existsSync(new URL('dist/' + path, root)), path);
 });
 
@@ -23,11 +23,12 @@ test('web demo drives the actual popup API with sample queue confirmations and s
     MutationObserver: class { observe() {} }, parent: { postMessage: data => sizes.push(data) } });
   context.window = context;
   vm.runInContext(read('site/demo.js'), context);
-  const runtime = context.chrome.runtime;
+  assert.equal(context.chrome, undefined);
+  const runtime = context.__PURE_DEMO_API__.runtime;
   runtime.connect().onMessage.addListener(message => messages.push(message.snapshot));
   const send = message => new Promise(resolve => runtime.sendMessage(message, resolve));
   assert.equal(context.__PURE_DEMO_LANG__, 'en');
-  await new Promise(resolve => context.chrome.storage.local.get(['popupCompact'], resolve));
+  await new Promise(resolve => context.__PURE_DEMO_API__.storage.local.get(['popupCompact'], resolve));
   assert.equal(sizes[0].width, 380);
   assert.equal((await send({ cmd: 'config.save', cfg: { intervalMs: 60 } })).ok, true);
   await send({ cmd: 'run.start' });
@@ -78,8 +79,23 @@ test('demo commits rapid toggles synchronously and respects motion preferences',
   context.window = context;
   vm.runInContext(read('site/demo.js'), context);
   const toggle = (popupCompact, detail = 1) => context.__PURE_DEMO_TRANSITION__(
-    () => context.chrome.storage.local.set({ popupCompact }), { detail });
+    () => context.__PURE_DEMO_API__.storage.local.set({ popupCompact }), { detail });
   toggle(true); toggle(false); toggle(true, 0);
   reduce = true; toggle(false);
   assert.deepEqual(sizes.map(s => [s.width, s.animate]), [[380,true], [800,true], [380,false], [800,false]]);
+});
+
+test('built landing loads all demos without a size message and links each topic to a section', () => {
+  const page = read('dist/index.html');
+  const frames = [...page.matchAll(/<iframe src="([^"?]+)/g)];
+  assert.equal(frames.length, 3);
+  for (const [, path] of frames) assert.ok(existsSync(new URL('dist/' + path, root)));
+  assert.doesNotMatch(read('dist/styles.css'), /iframe\s*\{[^}]*opacity:\s*0/);
+  const links = [...page.matchAll(/href="#([^"]+)" data-i18n="tag_/g)];
+  assert.equal(links.length, 6);
+  for (const [, id] of links) assert.ok(page.includes('id="' + id + '"'));
+  const schemas = [...page.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)];
+  const app = schemas.map(m => JSON.parse(m[1])).find(s => s['@type'] === 'SoftwareApplication');
+  assert.equal(app.softwareVersion, JSON.parse(read('manifest.json')).version);
+  assert.ok(existsSync(new URL('dist/' + new URL(app.downloadUrl).pathname.split('/').pop(), root)));
 });

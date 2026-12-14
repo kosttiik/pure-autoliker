@@ -6,7 +6,7 @@
   const saved = { popupCompact: params.get('compact') === '1', cfg: { pacingSchemaVersion: 4, intervalMs: 1000, scrollIntervalMs: 600 } };
   let animateSize = false;
   const reportSize = () => {
-    parent.postMessage({ type: 'pure-demo-size', width: saved.popupCompact ? 380 : 800, height: saved.popupCompact && !document.documentElement.classList.contains('clear-view') ? 504 : 600, animate: animateSize }, location.origin);
+    parent.postMessage({ type: 'pure-demo-size', width: saved.popupCompact ? 380 : 800, height: saved.popupCompact && !document.documentElement.classList.contains('clear-view') ? 504 : 600, animate: animateSize }, location.origin === 'null' ? '*' : location.origin);
     animateSize = false;
   };
   window.__PURE_DEMO_SIZE__ = reportSize;
@@ -50,7 +50,7 @@
       else { state.running = false; state.phase = 'stopped'; state.statusText = lang === 'ru' ? 'Подходящих анкет больше не найдено.' : 'No more matching profiles found.'; publish(); }
     }, 600);
   }
-  window.chrome = {
+  window.__PURE_DEMO_API__ = {
     storage: { local: {
       get: (keys, callback) => queueMicrotask(() => { callback(saved); if (keys.includes('popupCompact')) reportSize(); }),
       set: (data, callback) => { Object.assign(saved, data); callback?.(); if ('popupCompact' in data) reportSize(); }
