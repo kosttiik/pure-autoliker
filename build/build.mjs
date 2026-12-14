@@ -1,4 +1,5 @@
 import { readFileSync, writeFileSync, rmSync, cpSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
@@ -32,4 +33,8 @@ for (const file of ["popup.html", "popup.css", "popup.js", "config.js", "i18n.js
 const popup = readFileSync(join(DEMO, "popup.html"), "utf8");
 writeFileSync(join(DEMO, "popup.html"), popup.replace('</head>', '<link rel="stylesheet" href="demo.css"></head>').replace('<script src="config.js">', '<script src="demo.js"></script><script src="config.js">'));
 for (const file of ["demo.js", "demo.css"]) cpSync(join(SRC, file), join(DEMO, file));
+const { version } = JSON.parse(readFileSync(join(root, "manifest.json"), "utf8"));
+const archive = `pure-auto-liker-v${version}.zip`;
+if (!html.includes(`href="${archive}"`)) throw new Error("Update the landing page download link");
+execFileSync("zip", ["-qr", join(OUT, archive), "manifest.json", "src", "icons", "-x", "*.DS_Store"], { cwd: root });
 console.log("built dist/ with shared extension components");

@@ -14,6 +14,7 @@
 
   const LOG = '[PureLiker/bg]';
   const LIKE_URL = /\/users\/[^/]+\/reactions\/sent\/likes(?:[/?#]|$)/i;
+  const UNBLOCK_URL = /\/users\/([^/]+)\/reactions\/sent\/blocking(?:[/?#]|$)/i;
   const REQUEST_TTL = 300000;
   const recovering = new Map();
   const attached = new Set();
@@ -36,6 +37,8 @@
     if (!status || typeof status !== 'object') return;
     const previous = run.lastStatus || {};
     run.lastStatus = {
+      runMode: status.runMode || previous.runMode || 'likes',
+      clearCount: numberOrZero(status.clearCount),
       running: status.running == null ? !!previous.running : !!status.running,
       paused: status.paused == null ? !!previous.paused : !!status.paused,
       session: numberOrZero(status.session),
@@ -51,6 +54,7 @@
       onFeed: status.onFeed == null ? !!previous.onFeed : !!status.onFeed,
       attempt: status.attempt || null,
       pending: numberOrZero(status.pending),
+      reservedIds: status.reservedIds || [],
       phase: status.phase || previous.phase || 'stopped',
       seq: numberOrZero(status.seq),
       updatedAt: status.updatedAt || previous.updatedAt || null,
@@ -59,7 +63,8 @@
       lastEventAt: status.lastEventAt === undefined ? (previous.lastEventAt || null) : status.lastEventAt,
       waitKind: status.waitKind || null,
       diagnostics: status.diagnostics || previous.diagnostics || null,
-      queue: Array.isArray(status.queue) ? status.queue : previous.queue || []
+      queue: Array.isArray(status.queue) ? status.queue : previous.queue || [],
+      clearQueue: Array.isArray(status.clearQueue) ? status.clearQueue : previous.clearQueue || []
     };
   }
 
@@ -123,6 +128,7 @@
   function handleStatusUpdate(snapshot, senderTabId) {
     if (senderTabId == null || run.tabId !== senderTabId || !snapshot) return;
     if (run.phase === 'stopping' || snapshot.runToken !== run.runId) return;
+    if (snapshot.seq < run.lastStatus?.seq) return;
     rememberStatus(snapshot);
     if (snapshot.paused) {
       run.phase = 'paused';
@@ -138,20 +144,23 @@
     broadcastStatus(Object.assign({ ok: true, runTabId: run.tabId, runId: run.runId }, run.lastStatus));
   }
 
-  if (sessionStore) {
+  const restored = new Promise(resolve => {
+    if (!sessionStore) return resolve();
     try {
       sessionStore.get(['pureRun'], (data) => {
         if (data && data.pureRun && typeof data.pureRun === 'object') {
-          if (controlVersion) return;
+          if (controlVersion) return resolve();
           run = Object.assign(run, data.pureRun);
           if (run.phase === 'running' || run.phase === 'waiting') {
             run.phase = 'running';
             recoverConnection(run.tabId);
           }
+          broadcastStatus(statusForPopup());
         }
+        resolve();
       });
-    } catch (e) {}
-  }
+    } catch (e) { resolve(); }
+  });
 
   chrome.runtime.onConnect.addListener((port) => {
     if (!port || port.name !== 'pure-status') return;
@@ -317,6 +326,16 @@
     if (entry.wake) entry.wake();
   }
 
+  async function guardedHover(tabId, expected, alive) {
+    await attach(tabId);
+    if (!alive()) return { ok: false, error: 'cancelled' };
+    const result = await cmd(tabId, 'Runtime.evaluate', { expression: guardExpression(expected), returnByValue: true });
+    const point = result?.result?.value;
+    if (!point?.ok || !alive()) return { ok: false, error: point?.reason || 'cancelled' };
+    await cmd(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x: point.x, y: point.y, button: 'none', buttons: 0, pointerType: 'mouse' });
+    return { ok: true };
+  }
+
   async function guardedClick(tabId, expected, alive) {
     await attach(tabId);
     if (!alive()) return { ok: false, error: 'cancelled' };
@@ -382,9 +401,9 @@
     return preferred || eligible.sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0))[0] || null;
   }
 
-  function startRun(cfg, preferredTabId, resume = false) {
+  function startRun(cfg, preferredTabId, resume = false, clearCategories = null) {
     if (startTask) return startTask;
-    if (!resume && run.phase === 'running') return Promise.resolve(statusForPopup());
+    if (!resume && ['running', 'paused'].includes(run.phase)) return Promise.resolve({ ...statusForPopup(), ok: false, error: 'run_busy' });
     const version = ++controlVersion;
     const task = (async () => {
       if (stopTask) await stopTask;
@@ -398,16 +417,16 @@
         await detach(old);
       }
       if (version !== controlVersion) return { ok: false, error: 'cancelled' };
-      run = { ...run, tabId: tab.id, phase: 'starting', runId: run.runId + 1, startedAt: resume ? run.startedAt : Date.now(), lastError: null };
+      run = { ...run, tabId: tab.id, cfg: PURE.normalizeConfig(cfg), phase: 'starting', runId: run.runId + 1, startedAt: resume ? run.startedAt : Date.now(), lastError: null };
       const token = run.runId;
       broadcastStatus({ running: true, paused: false, phase: 'starting', statusText: 'connecting', lastError: null });
       const ready = await sendTab(tab.id, { cmd: 'getStatus' });
       if (version !== controlVersion) return { ok: false, error: 'cancelled' };
-      if (!ready || !ready.onFeed) throw new Error(ready ? 'open_feed' : 'content_unavailable');
+      if (!ready || !ready.onFeed || (!clearCategories && ready.onBlocklist)) throw new Error(!ready ? 'content_unavailable' : clearCategories ? 'open_blocklist' : 'open_feed');
       await attach(tab.id);
       if (version !== controlVersion) return { ok: false, error: 'cancelled' };
       run.phase = 'running';
-      const status = await sendTab(tab.id, { cmd: resume && ready.paused ? 'resume' : 'start', cfg: PURE.normalizeConfig(cfg), runToken: token, attachMs });
+      const status = await sendTab(tab.id, { cmd: clearCategories ? 'clear.start' : resume && ready.paused ? 'resume' : 'start', categories: clearCategories, cfg: PURE.normalizeConfig(cfg), runToken: token, attachMs });
       if (version !== controlVersion) return { ok: false, error: 'cancelled' };
       if (!status) throw new Error('content_unavailable');
       rememberStatus(status);
@@ -416,10 +435,10 @@
       return statusForPopup();
     })().catch(async error => {
       if (version !== controlVersion) return { ok: false, error: 'cancelled' };
-      run.phase = 'paused';
+      run.phase = clearCategories ? 'stopped' : 'paused';
       run.lastError = String(error.message || error);
       await detach(run.tabId);
-      run.lastStatus = { ...(run.lastStatus || {}), running: false, paused: true, phase: 'paused', statusText: 'paused', lastError: run.lastError };
+      run.lastStatus = { ...(run.lastStatus || {}), runMode: clearCategories ? 'clear' : 'likes', running: false, paused: !clearCategories, phase: clearCategories ? 'stopped' : 'paused', statusText: clearCategories ? run.lastError : 'paused', lastError: run.lastError };
       persistRun();
       broadcastStatus(statusForPopup());
       return { ...statusForPopup(), ok: false, error: run.lastError };
@@ -474,8 +493,10 @@
     if (method === 'Network.requestWillBeSent') {
       const req = params && params.request;
       const url = String((req && req.url) || '');
-      if (!req || String(req.method || '').toUpperCase() !== 'POST' || !LIKE_URL.test(url)) return;
       const attempt = armed.get(tabId);
+      const methodName = String(req?.method || '').toUpperCase();
+      const unblock = UNBLOCK_URL.exec(url);
+      if (!req || !attempt || (attempt.kind === 'unblock' ? methodName !== 'DELETE' || !unblock || unblock[1] !== attempt.cardId : methodName !== 'POST' || !LIKE_URL.test(url))) return;
       if (!attempt || Date.now() - attempt.armedAt > 10000) return;
       armed.delete(tabId);
       map.set(params.requestId, Object.assign({}, attempt, { requestId: params.requestId, startedAt: Date.now(), url }));
@@ -526,10 +547,51 @@
     if (!msg || !msg.cmd) return;
     const senderTabId = sender.tab && sender.tab.id;
     const tabId = senderTabId != null ? senderTabId : run.tabId;
+    if (msg.cmd === 'feed.reloaded') {
+      restored.then(async () => {
+        const token = run.runId;
+        if (!inputAllowed(senderTabId, token) || run.lastStatus?.runMode !== 'likes') return;
+        const fresh = await sendTab(senderTabId, { cmd: 'getStatus' });
+        if (!inputAllowed(senderTabId, token) || fresh?.runToken !== 0 || !fresh.onFeed || fresh.onBlocklist) return;
+        // A new document starts its own sequence. Retire replies from the old one.
+        const next = ++run.runId;
+        const restore = {
+          session: run.lastStatus.session, startedAt: run.startedAt,
+          reservedIds: run.lastStatus.reservedIds,
+          completedIds: (run.lastStatus.queue || []).filter(item => item.terminal).map(item => item.id)
+        };
+        run.lastStatus = { ...run.lastStatus, seq: 0, queue: [], phase: 'starting', statusText: 'connecting' };
+        armed.delete(senderTabId);
+        const previousRecovery = recovering.get(senderTabId);
+        cancelRecovery(senderTabId);
+        persistRun();
+        broadcastStatus(statusForPopup());
+        if (previousRecovery) await previousRecovery.task;
+        if (!inputAllowed(senderTabId, next)) return;
+        await recoverConnection(senderTabId);
+        if (!inputAllowed(senderTabId, next)) return;
+        const status = await sendTab(senderTabId, { cmd: 'start', runToken: next, cfg: run.cfg, restore, attachMs });
+        if (!inputAllowed(senderTabId, next)) return;
+        if (status?.runToken === next) handleStatusUpdate(status, senderTabId);
+        else {
+          run.phase = 'paused';
+          run.lastError = 'content_unavailable';
+          run.lastStatus = { ...run.lastStatus, running: false, paused: true, phase: 'paused', lastError: run.lastError };
+          persistRun();
+          broadcastStatus(statusForPopup());
+        }
+      }).then(() => sendResponse({ ok: true }), () => sendResponse({ ok: false }));
+      return true;
+    }
     if (msg.cmd === 'status.update') {
       handleStatusUpdate(msg.snapshot, senderTabId);
       sendResponse({ ok: true });
       return;
+    }
+    if (msg.cmd === 'clear.start') {
+      const categories = Array.isArray(msg.categories) ? [...new Set(msg.categories)].filter(value => ['casual', 'serious', 'virtual', 'everything'].includes(value)) : [];
+      if (!categories.length) { sendResponse({ ok: false, error: 'clear_choose' }); return; }
+      startRun(msg.cfg || {}, msg.preferredTabId, false, categories).then(sendResponse); return true;
     }
     if (msg.cmd === 'run.start') { startRun(msg.cfg || {}, msg.preferredTabId).then(sendResponse); return true; }
     if (msg.cmd === 'run.stop') { stopRun().then(sendResponse, error => sendResponse({ ok: false, error: String(error) })); return true; }
@@ -539,10 +601,17 @@
       return true;
     }
     if (msg.cmd === 'run.status') {
-      if (run.tabId == null) { sendResponse(stoppedStatus()); return true; }
-      sendTab(run.tabId, { cmd: 'getStatus' }).then((status) => {
-        if (status) { rememberStatus(status); persistRunSoon(); }
-      sendResponse(Object.assign({ ok: true, runTabId: run.tabId, runId: run.runId, phase: run.phase, lastError: run.lastError }, status || run.lastStatus || { running: false, paused: run.phase === 'paused' }));
+      restored.then(async () => {
+        const token = run.runId;
+        if (run.tabId != null && ['running', 'paused'].includes(run.phase)) {
+          const status = await sendTab(run.tabId, { cmd: 'getStatus' });
+          if (token === run.runId && status?.runToken === token && run.phase !== 'stopping' &&
+              status.seq >= (run.lastStatus?.seq || 0)) {
+            rememberStatus(status);
+            persistRunSoon();
+          }
+        }
+        sendResponse(statusForPopup());
       });
       return true;
     }
@@ -550,11 +619,12 @@
       const cfg = PURE.normalizeConfig(msg.cfg);
       chrome.storage.local.set({ cfg }, () => {
         if (chrome.runtime.lastError) { sendResponse({ ok: false, error: chrome.runtime.lastError.message }); return; }
+        run.cfg = cfg; persistRunSoon();
         sendTab(run.tabId, { cmd: 'saveCfg', cfg }).then(() => sendResponse({ ok: true }));
       });
       return true;
     }
-    if (['attempt.arm', 'attempt.cancel', 'trustedClick', 'trustedWheel', 'trustedType', 'trustedKey', 'detachDebugger'].includes(msg.cmd) &&
+    if (['attempt.arm', 'attempt.cancel', 'trustedClick', 'trustedHover', 'trustedWheel', 'trustedType', 'trustedKey', 'detachDebugger'].includes(msg.cmd) &&
         (senderTabId !== run.tabId || msg.runToken !== run.runId || (msg.cmd !== 'detachDebugger' && !inputAllowed(tabId, msg.runToken)))) {
       sendResponse({ ok: false, error: 'cancelled' }); return;
     }
@@ -563,7 +633,7 @@
       (async () => {
         if (recovering.has(tabId)) await recovering.get(tabId).task;
         if (!inputAllowed(tabId, msg.runToken)) return { ok: false, error: 'cancelled' };
-        armed.set(tabId, { attemptId: String(msg.attemptId || ''), cardId: String(msg.cardId || ''), runToken: msg.runToken, armedAt: Date.now() });
+        armed.set(tabId, { attemptId: String(msg.attemptId || ''), cardId: String(msg.cardId || ''), kind: msg.kind === 'unblock' ? 'unblock' : 'like', runToken: msg.runToken, armedAt: Date.now() });
         return { ok: true };
       })().then(sendResponse);
       return true;
@@ -571,6 +641,9 @@
     if (msg.cmd === 'attempt.cancel') {
       if (armed.get(tabId)?.attemptId === msg.attemptId) armed.delete(tabId);
       sendResponse({ ok: true }); return;
+    }
+    if (msg.cmd === 'trustedHover') {
+      queueInput(tabId, msg.runToken, alive => guardedHover(tabId, msg.expected || {}, alive)).then(sendResponse, e => sendResponse({ ok: false, error: String(e) })); return true;
     }
     if (msg.cmd === 'trustedClick') {
       if (tabId == null) { sendResponse({ ok: false, error: 'no_tab' }); return; }

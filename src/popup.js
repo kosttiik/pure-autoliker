@@ -103,7 +103,8 @@
   async function sendToTab(msg) {
     const tab = await getActiveTab();
     let payload = msg;
-    if (msg.cmd === 'start') payload = { cmd: 'run.start', cfg: msg.cfg, preferredTabId: tab && tab.id };
+    if (msg.cmd === 'clear.start') payload = { cmd: 'clear.start', categories: msg.categories, cfg: readForm(), preferredTabId: tab && tab.id };
+    else if (msg.cmd === 'start') payload = { cmd: 'run.start', cfg: msg.cfg, preferredTabId: tab && tab.id };
     else if (msg.cmd === 'stop') payload = { cmd: 'run.stop' };
     else if (msg.cmd === 'resume') payload = { cmd: 'run.resume', cfg: readForm() };
     else if (msg.cmd === 'getStatus') payload = { cmd: 'run.status' };
@@ -216,11 +217,12 @@
 
   function render(st) {
     if (!st) return;
-    const sameRun = !st.runId || !lastSnapshot || !lastSnapshot.runId || Number(st.runId) === Number(lastSnapshot.runId);
+    if (st.runId != null && st.runId < lastSnapshot?.runId) return;
+    const sameRun = st.runId == null || st.runId === lastSnapshot?.runId;
     if (sameRun && lastSnapshot && Number(st.seq) && Number(lastSnapshot.seq) > Number(st.seq)) return;
-    lastSnapshot = Object.assign({}, lastSnapshot || {}, st);
+    lastSnapshot = Object.assign({}, sameRun ? lastSnapshot : null, { error: null, statusDetail: null }, st);
     const snapshot = lastSnapshot;
-    const noFeed = snapshot.error === 'open_feed' || (snapshot.onFeed === false && !snapshot.running && !snapshot.paused && !snapshot.lastError && (snapshot.phase === 'stopped' || snapshot.phase === 'no_feed'));
+    const noFeed = (!snapshot.running && snapshot.error === 'open_feed') || (snapshot.onFeed === false && !snapshot.running && !snapshot.paused && !snapshot.lastError && (snapshot.phase === 'stopped' || snapshot.phase === 'no_feed'));
     const phase = noFeed ? 'no_feed' : normalizePhase(snapshot.phase, snapshot.paused ? 'paused' : snapshot.running ? 'searching' : 'stopped');
     const status = localizedStatus(snapshot, phase, noFeed);
     const statusText = $('statusText');
@@ -243,13 +245,18 @@
     document.body.dataset.phase = phase;
     document.body.classList.toggle('is-running', !!snapshot.running && !snapshot.paused);
     renderQueue(snapshot.queue || []);
+    renderQueue(snapshot.clearQueue || [], 'clear');
     renderLiveClock(Date.now());
 
     const primary = $('startBtn');
     const paused = !!snapshot.paused;
     text('startLabel', paused ? I.t('btn_resume') : I.t('btn_start'));
     $('startIcon').innerHTML = iconMarkup(paused ? 'arrow-right' : 'play');
-    primary.disabled = !!snapshot.running && !paused;
+    const clearing = snapshot.runMode === 'clear';
+    primary.disabled = (!!snapshot.running && !paused) || clearing && paused;
+    $('clearStart').disabled = !!snapshot.running || paused;
+    $('clearStop').disabled = !clearing || (!snapshot.running && !paused);
+    if (clearing) text('clearStatus', (snapshot.lastError || snapshot.statusText || I.t('clear_running')) + ' · ' + I.t('clear_count', { count: snapshot.clearCount || 0 }));
     $('stopBtn').disabled = !snapshot.running && !snapshot.paused;
   }
 
@@ -268,6 +275,26 @@
     } catch (e) { statusPort = null; }
   }
 
+  function showClearPage(show) {
+    $('clearPanel').hidden = !show;
+    $('settings').classList.toggle('clear-active', show);
+    document.documentElement.classList.toggle('clear-view', show);
+    window.__PURE_DEMO_SIZE__?.();
+    if (show) requestAnimationFrame(() => renderQueue(lastSnapshot?.clearQueue || [], 'clear'));
+    (show ? $('clearBack') : $('clearOpen')).focus();
+  }
+  $('clearOpen').addEventListener('click', () => showClearPage(true));
+  $('clearBack').addEventListener('click', () => showClearPage(false));
+  $('clearStart').addEventListener('click', async () => {
+    const categories = [...document.querySelectorAll('#clearPanel input:checked')].map(input => input.value);
+    if (!categories.length) { text('clearStatus', I.t('clear_choose')); return; }
+    if (!confirm(I.t('clear_confirm'))) return;
+    $('clearStart').disabled = true;
+    const result = await sendToTab({ cmd: 'clear.start', categories });
+    if (result?.ok === false || !result) { text('clearStatus', I.t(result?.error || 'content_unavailable')); $('clearStart').disabled = false; return; }
+    render(result);
+  });
+  $('clearStop').addEventListener('click', async () => render(await sendToTab({ cmd: 'stop' })));
   $('startBtn').addEventListener('click', async () => {
     $('startBtn').disabled = true;
     text('statusText', I.t('status_connecting'));
@@ -285,7 +312,7 @@
   $('diagBtn').addEventListener('click', async () => {
     const st = await sendToTab({ cmd: 'getStatus' }) || lastSnapshot || {};
     const lines = [
-      'Pure Auto-Liker 4.0.0', 'phase=' + (st.phase || '?'), 'seq=' + (st.seq || 0),
+      'Pure Auto-Liker 4.2.0', 'phase=' + (st.phase || '?'), 'seq=' + (st.seq || 0),
       'feed=' + (st.onFeed ? 'yes' : 'no'), 'session=' + (st.session || 0),
       'today=' + (st.today || 0), 'total=' + (st.total || 0), 'http=' + (st.lastHttpStatus || 0),
       'phaseStartedAt=' + (st.phaseStartedAt || '-'), 'nextActionAt=' + (st.nextActionAt || '-'),
@@ -314,31 +341,35 @@
     fillForm(cfg);
   });
 
-  let queuePage = 0;
-  function renderQueue(queue) {
+  const queuePages = { like: 0, clear: 0 };
+  function renderQueue(queue, kind = 'like') {
+    const ids = kind === 'clear' ? { list: 'clearQueue', count: 'clearQueueCount', prev: 'clearQueuePrev', next: 'clearQueueNext', empty: 'clear_queue_empty' } : { list: 'likeQueue', count: 'queueCount', prev: 'queuePrev', next: 'queueNext', empty: 'queue_empty' };
+    let queuePage = queuePages[kind];
     queue = Array.isArray(queue) ? queue.filter(item => item && typeof item.id === 'string') : [];
     const ordered = queue.filter(item => !item.terminal).concat(queue.filter(item => item.terminal).reverse());
-    const pageSize = Math.max(1, Math.min(4, Math.floor($('likeQueue').clientHeight / 29)));
+    const pageSize = Math.max(1, Math.min(6, Math.floor($(ids.list).clientHeight / (kind === 'like' ? 25 : 29))));
     const pages = Math.max(1, Math.ceil(ordered.length / pageSize));
-    queuePage = Math.min(queuePage, pages - 1);
-    const list = $('likeQueue');
+    queuePage = Math.max(0, Math.min(queuePage, pages - 1));
+    queuePages[kind] = queuePage;
+    const list = $(ids.list);
     const visible = ordered.slice(queuePage * pageSize, queuePage * pageSize + pageSize);
     const visibleIds = new Set(visible.map(entry => entry.id));
     for (const row of [...list.children]) {
       if (row.classList.contains('queue-empty')) { row.remove(); continue; }
       if (visibleIds.has(row.dataset.id) || row.classList.contains('leaving')) continue;
       row.classList.add('leaving');
-      setTimeout(() => { row.remove(); if (!list.children.length) renderQueue(lastSnapshot?.queue || []); }, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 180);
+      setTimeout(() => { row.remove(); if (!list.children.length) renderQueue(kind === 'clear' ? lastSnapshot?.clearQueue || [] : lastSnapshot?.queue || [], kind); }, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 180);
     }
     const icons = { queued: 'clock-countdown', sending: 'paper-plane-tilt', pending: 'hourglass-medium', confirmed: 'check-circle', already: 'checks', error: 'warning-circle', cancelled: 'stop-circle' };
-    for (const entry of visible) {
+    for (const [index, entry] of visible.entries()) {
       let row = [...list.children].find(element => element.dataset.id === entry.id && !element.classList.contains('leaving'));
       if (!row) {
         row = document.createElement('li'); row.dataset.id = entry.id;
         const title = document.createElement('span'); title.className = 'queue-label'; title.dir = 'auto';
         const status = document.createElement('span'); status.className = 'queue-icon';
-        row.append(title, status); list.append(row);
+        row.append(title, status);
       }
+      if (list.children[index] !== row) list.insertBefore(row, list.children[index] || null);
       const title = row.querySelector('.queue-label'); title.textContent = typeof entry.label === 'string' && entry.label.trim() ? entry.label : I.t('queue_no_description'); title.title = title.textContent;
       const status = row.querySelector('.queue-icon');
       const description = I.t('queue_' + (entry.phase in icons ? entry.phase : 'queued'));
@@ -348,19 +379,24 @@
       }
       status.setAttribute('role', 'img'); status.setAttribute('aria-label', description); status.title = description;
     }
-    if (!visible.length && !list.children.length) { const row = document.createElement('li'); row.className = 'queue-empty'; row.textContent = I.t('queue_empty'); list.append(row); }
-    text('queueCount', ordered.length ? ordered.length + ' · ' + (queuePage + 1) + '/' + pages : '0');
-    $('queuePrev').disabled = queuePage === 0;
-    $('queueNext').disabled = queuePage + 1 === pages;
+    if (!visible.length && !list.children.length) { const row = document.createElement('li'); row.className = 'queue-empty'; row.textContent = I.t(ids.empty); list.append(row); }
+    text(ids.count, ordered.length ? ordered.length + ' · ' + (queuePage + 1) + '/' + pages : '0');
+    $(ids.prev).disabled = queuePage === 0;
+    $(ids.next).disabled = queuePage + 1 === pages;
   }
-  $('queuePrev').addEventListener('click', () => { queuePage--; renderQueue(lastSnapshot?.queue || []); });
-  $('queueNext').addEventListener('click', () => { queuePage++; renderQueue(lastSnapshot?.queue || []); });
+  for (const [kind, prev, next, key] of [['like', 'queuePrev', 'queueNext', 'queue'], ['clear', 'clearQueuePrev', 'clearQueueNext', 'clearQueue']]) {
+    $(prev).addEventListener('click', () => { queuePages[kind]--; renderQueue(lastSnapshot?.[key] || [], kind); });
+    $(next).addEventListener('click', () => { queuePages[kind]++; renderQueue(lastSnapshot?.[key] || [], kind); });
+  }
   let compactRequested = false;
   function setCompact(compact) {
     compactRequested = compact;
     document.documentElement.classList.toggle('compact', compact);
     $('compactToggle').innerHTML = iconMarkup(compact ? 'arrows-out-simple' : 'arrows-in-simple') + '<span>' + I.t(compact ? 'full_mode' : 'compact_mode') + '</span>';
-    if (lastSnapshot) requestAnimationFrame(() => renderQueue(lastSnapshot.queue || []));
+    if (lastSnapshot) requestAnimationFrame(() => {
+      renderQueue(lastSnapshot.queue || []);
+      renderQueue(lastSnapshot.clearQueue || [], 'clear');
+    });
   }
   $('compactToggle').addEventListener('click', event => {
     compactRequested = !compactRequested;

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Pure Auto-Liker",
-  "version": "4.0.0",
+  "version": "4.2.0",
   "description": "Auto-likes for pure.app with fixed intervals, confirmed reaction tracking, a live queue and compact controls.",
   "permissions": [
     "storage",

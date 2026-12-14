@@ -10,17 +10,17 @@
   "theme_color": "#20201f",
   "icons": [
     {
-      "src": "assets/apple-touch-icon.png?v=4.0.0",
+      "src": "assets/apple-touch-icon.png?v=4.2.0",
       "sizes": "180x180",
       "type": "image/png"
     },
     {
-      "src": "assets/pure-icon128.png?v=4.0.0",
+      "src": "assets/pure-icon128.png?v=4.2.0",
       "sizes": "128x128",
       "type": "image/png"
     },
     {
-      "src": "favicon.svg?v=4.0.0",
+      "src": "favicon.svg?v=4.2.0",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any"

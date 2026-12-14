@@ -81,9 +81,23 @@
       </div>
       <div class="queue-head"><h3 data-i18n="queue_title">Like queue</h3><span id="queueCount">0</span><button id="queuePrev" type="button" data-i18n-aria="queue_prev"><svg class="icon" aria-hidden="true"><use href="#arrow-left"/></svg></button><button id="queueNext" type="button" data-i18n-aria="queue_next"><svg class="icon" aria-hidden="true"><use href="#arrow-right"/></svg></button></div>
       <ol class="queue-list" id="likeQueue" aria-live="polite" aria-relevant="additions text"></ol>
+      <button id="clearOpen" class="clear-open" type="button" data-i18n="clear_title"></button>
 
     </section>
-    <footer class="footer-actions"><button id="diagBtn" type="button" data-i18n="copy_diag"></button><span>v4.0.0</span></footer>
+    <section class="clear-page" id="clearPanel" aria-labelledby="clearTitle" hidden>
+      <div class="clear-header"><button id="clearBack" class="clear-back" type="button" data-i18n-aria="clear_back"><svg class="icon" aria-hidden="true"><use href="#arrow-left"/></svg></button><div><h2 id="clearTitle" data-i18n="clear_title">Clear blocklist</h2><p data-i18n="clear_help"></p></div></div>
+      <fieldset class="clear-options"><legend data-i18n="clear_categories">Looking for</legend>
+        <label><input type="checkbox" value="casual" checked><span class="clear-choice"><span class="clear-emoji" aria-hidden="true">🍭</span><span data-i18n="clear_casual">No strings attached</span><span class="clear-check" aria-hidden="true">✓</span></span></label>
+        <label><input type="checkbox" value="serious" checked><span class="clear-choice"><span class="clear-emoji" aria-hidden="true">🫶</span><span data-i18n="clear_serious">Something serious</span><span class="clear-check" aria-hidden="true">✓</span></span></label>
+        <label><input type="checkbox" value="virtual" checked><span class="clear-choice"><span class="clear-emoji" aria-hidden="true">🤖</span><span data-i18n="clear_virtual">Virtual</span><span class="clear-check" aria-hidden="true">✓</span></span></label>
+        <label><input type="checkbox" value="everything" checked><span class="clear-choice"><span class="clear-emoji" aria-hidden="true">🥨</span><span data-i18n="clear_everything">Everything, everywhere all at once</span><span class="clear-check" aria-hidden="true">✓</span></span></label>
+      </fieldset>
+      <div class="clear-actions"><button id="clearStart" type="button" data-i18n="clear_start">Clear blocklist</button><button id="clearStop" type="button" data-i18n="btn_stop" disabled>Stop</button></div>
+      <p id="clearStatus" role="status" aria-live="polite"></p>
+      <div class="queue-head"><h3 data-i18n="clear_queue_title">Unblock queue</h3><span id="clearQueueCount">0</span><button id="clearQueuePrev" type="button" data-i18n-aria="clear_queue_prev"><svg class="icon" aria-hidden="true"><use href="#arrow-left"/></svg></button><button id="clearQueueNext" type="button" data-i18n-aria="clear_queue_next"><svg class="icon" aria-hidden="true"><use href="#arrow-right"/></svg></button></div>
+      <ol class="queue-list clear-queue" id="clearQueue" aria-live="polite" aria-relevant="additions text"></ol>
+    </section>
+    <footer class="footer-actions"><button id="diagBtn" type="button" data-i18n="copy_diag"></button><span>v4.2.0</span></footer>
   </div>
   <section class="actions" data-i18n-aria="aria_controls">
     <button id="startBtn" class="button primary" type="button"><span id="startLabel" data-i18n="btn_start">Start</span><span id="startIcon" class="button-island" aria-hidden="true"><svg class="icon"><use href="#play"/></svg></span></button>

@@ -1,4 +1,10 @@
 html,body{background:transparent}
-.app{background:var(--paper);border-radius:12px;transition:opacity 150ms var(--ease-out),transform 150ms var(--ease-out)}
-.app.demo-switching{opacity:0;transform:translateY(6px);transition-duration:100ms}
-@media(prefers-reduced-motion:reduce){.app,.app.demo-switching{transition:none;transform:none}}
+.app{background:var(--paper);border-radius:12px}
+@media(prefers-reduced-motion:no-preference){
+  html.compact .session-panel{animation:focus-panel .32s cubic-bezier(.2,.8,.2,1)}
+  html:not(.compact) .settings-panel{animation:show-settings .34s cubic-bezier(.2,.8,.2,1)}
+  html:not(.compact) .session-panel{animation:show-session .34s cubic-bezier(.2,.8,.2,1)}
+}
+@keyframes focus-panel{from{transform:translateX(18px);opacity:.68}}
+@keyframes show-settings{from{transform:translateX(-22px);opacity:.35}}
+@keyframes show-session{from{transform:translateX(-36px)}}

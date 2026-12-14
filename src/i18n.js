@@ -34,6 +34,12 @@
 
   const MSG = {
     en: {
+      clear_queue_title: 'Unblock queue', clear_queue_empty: 'No unblocks pending', clear_queue_prev: 'Previous unblocks', clear_queue_next: 'Next unblocks',
+      clear_back: 'Back to session', clear_title: 'Clear blocklist', clear_help: 'Choose categories. The blocklist opens automatically; other Pure filters remain active.', clear_categories: 'Looking for',
+      clear_casual: 'No strings attached', clear_serious: 'Something serious', clear_virtual: 'Virtual', clear_everything: 'Everything, everywhere all at once',
+      clear_start: 'Clear blocklist', clear_confirm: 'Unblock every profile matching the selected categories and current Pure filters?', clear_choose: 'Choose at least one category.',
+      clear_running: 'Clearing blocklist…', clear_done: 'No more matching profiles found. Refresh the blocklist to verify.', clear_count: 'Unblocked: {count}',
+      clear_open_error: 'Could not open the blocklist in Pure.', clear_closed: 'The blocklist was closed.', clear_filter_error: 'Could not confirm the category filter.', clear_request_error: 'Pure did not confirm the unblock. Stopped.', clear_click_error: 'Cannot safely click the unblock button.', clear_scroll_error: 'Cannot safely scroll the blocklist.', open_blocklist: 'Open the blocklist in Pure first.', run_busy: 'Stop the current task first.',
       toast_close: 'Dismiss notification', toast_saving: 'Saving…', toast_save_failed: 'Settings could not be saved. Try again.',
       queue_no_description: 'No description',
       compact_mode: 'Compact view', full_mode: 'Show settings', queue_title: 'Like queue', queue_empty: 'No likes pending',
@@ -159,6 +165,12 @@
       note_unconfirmed: 'location not confirmed, the chip shows “{text}”'
     },
     ru: {
+      clear_queue_title: 'Очередь разблокировок', clear_queue_empty: 'Нет разблокировок в ожидании', clear_queue_prev: 'Предыдущие разблокировки', clear_queue_next: 'Следующие разблокировки',
+      clear_back: 'Назад к сессии', clear_title: 'Очистка блоклиста', clear_help: 'Выберите категории. Блоклист откроется автоматически, остальные фильтры Pure сохранятся.', clear_categories: 'Ищу',
+      clear_casual: 'Без обязательств', clear_serious: 'Всё серьёзно', clear_virtual: 'Вирт', clear_everything: 'Всё, везде и сразу',
+      clear_start: 'Очистить блоклист', clear_confirm: 'Разблокировать все анкеты выбранных категорий с учётом текущих фильтров Pure?', clear_choose: 'Выберите хотя бы одну категорию.',
+      clear_running: 'Очищаю блоклист…', clear_done: 'Подходящих анкет больше не найдено. Обновите блоклист для проверки.', clear_count: 'Разблокировано: {count}',
+      clear_open_error: 'Не удалось открыть блоклист в Pure.', clear_closed: 'Блоклист закрыт.', clear_filter_error: 'Не удалось подтвердить фильтр категории.', clear_request_error: 'Pure не подтвердил разблокировку. Очистка остановлена.', clear_click_error: 'Не удалось безопасно нажать кнопку разблокировки.', clear_scroll_error: 'Не удалось безопасно прокрутить блоклист.', open_blocklist: 'Сначала откройте блоклист в Pure.', run_busy: 'Сначала остановите текущую задачу.',
       toast_close: 'Закрыть уведомление', toast_saving: 'Сохраняем…', toast_save_failed: 'Не удалось сохранить настройки. Попробуйте ещё раз.',
       queue_no_description: 'Без описания',
       compact_mode: 'Компактный вид', full_mode: 'Показать настройки', queue_title: 'Очередь лайков', queue_empty: 'Нет лайков в ожидании',

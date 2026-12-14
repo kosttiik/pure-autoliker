@@ -40,7 +40,7 @@ function worker(options = {}) {
     runtime,
     storage: { local: { set: (v, cb) => { Object.assign(stored, v); cb?.(); } }, session: { get: (_, cb) => cb(options.sessionData || {}), set() {} } },
     tabs: { query: (_, cb) => cb([{ id: 7, url: 'https://pure.app/app/ru/feed' }]), onRemoved: event(),
-      sendMessage: (id, msg, cb) => { tabMessages.push(msg); cb?.({ onFeed: true, phase: msg.cmd === 'stop' ? 'stopped' : 'searching', running: msg.cmd !== 'stop', runToken: msg.runToken, session: 5 }); } },
+      sendMessage: (id, msg, cb) => { tabMessages.push(msg); cb?.({ onFeed: true, onBlocklist: !!options.onBlocklist, phase: msg.cmd === 'stop' ? 'stopped' : 'searching', running: msg.cmd !== 'stop', runToken: msg.runToken, session: 5 }); } },
     action: { setBadgeText() {}, setBadgeBackgroundColor() {} },
     debugger: { onEvent: event(), onDetach: event(),
       attach: (_, version, cb) => { commands.push('attach'); options.disconnectWithoutEvent = false; if (options.alreadyAttached) { runtime.lastError = { message: 'Another debugger is already attached to this tab' }; cb(); runtime.lastError = null; return; } if (options.attachFailures > 0) { options.attachFailures--; runtime.lastError = { message: 'connection unavailable' }; cb(); runtime.lastError = null; } else if (options.slowAttach) attachCallback = cb; else cb(); },
@@ -156,6 +156,26 @@ test('only matching armed requests produce network confirmations', async () => {
   assert.ok(result.every(m => m.runToken === run.runId));
 });
 
+test('blocklist run requires the blocklist and correlates only the intended unblock', async () => {
+  const denied = worker();
+  assert.equal((await denied.message({ cmd: 'clear.start', categories: [] })).error, 'clear_choose');
+  assert.equal((await denied.message({ cmd: 'clear.start', categories: ['casual'] })).ok, true);
+  await denied.message({ cmd: 'run.stop' });
+  const w = worker({ onBlocklist: true });
+  const run = await w.message({ cmd: 'clear.start', categories: ['casual', 'virtual'] });
+  assert.equal(run.ok, true);
+  assert.deepEqual(Array.from(w.tabMessages.find(m => m.cmd === 'clear.start').categories), ['casual', 'virtual']);
+  await w.message({ cmd: 'attempt.arm', kind: 'unblock', attemptId: 'u', cardId: 'profile', runToken: run.runId }, true);
+  const fire = (id, method, user) => w.chrome.debugger.onEvent.fire({ tabId: 7 }, 'Network.requestWillBeSent', { requestId: id, request: { method, url: 'https://pure.app/users/' + user + '/reactions/sent/blocking' } });
+  fire('wrong-user', 'DELETE', 'other'); fire('wrong-method', 'POST', 'profile');
+  assert.equal(w.tabMessages.filter(m => m.cmd === 'network.likeResult').length, 0);
+  fire('right', 'DELETE', 'profile');
+  w.chrome.debugger.onEvent.fire({ tabId: 7 }, 'Network.responseReceived', { requestId: 'right', response: { status: 204 } });
+  assert.deepEqual(w.tabMessages.filter(m => m.cmd === 'network.likeResult').map(m => m.phase), ['request_pending', 'confirmed']);
+  assert.equal((await w.message({ cmd: 'run.start' })).error, 'run_busy');
+  await w.message({ cmd: 'run.stop' });
+});
+
 class Element {
   constructor(tag = 'div', attrs = {}, children = [], y = 50) {
     this.tagName = tag.toUpperCase(); this.attrs = attrs; this.id = attrs.id || ''; this.children = children;
@@ -174,6 +194,7 @@ class Element {
     if (['div', 'span', 'p', 'br'].includes(selector)) return descendants.filter(e => e.tagName.toLowerCase() === selector);
     if (selector.startsWith('.')) return descendants.filter(e => (e.attrs.class || '').split(' ').includes(selector.slice(1)));
     if (selector === 'button') return descendants.filter(e => e.tagName === 'BUTTON');
+    if (selector.startsWith('button svg path[d^=')) return descendants.filter(e => e.tagName === 'PATH' && (e.getAttribute('d') || '').startsWith(selector.split('\"')[1]));
     if (selector === 'svg path') return descendants.filter(e => e.tagName === 'PATH');
     if (selector === 'svg') return descendants.filter(e => e.tagName === 'SVG');
     if (selector.startsWith('[id^=')) return descendants.filter(e => e.id.startsWith('announcement-animation-'));
@@ -220,6 +241,18 @@ function dom(count = 4) {
 function content(options = {}) {
   const fixture = dom(options.count || 4), time = clock(), listeners = [], observers = new Set(), clicks = [], wheels = [], saved = {};
   let armedId, reads = 0;
+  if (options.blocklist) {
+    const label = new Element('span'); label.textContent = 'Блоклист';
+    const header = new Element('div', {}, [new Element('button', {}, [new Element('svg', {}, [new Element('path', { d: 'M22.1861 8.8656' })])]), new Element('div', {}, [label])]);
+    const chips = ['Вся вселенная', 'Ищу'].map(text => {
+      const blob = new Element('span', {}, [new Element('svg', {}, [new Element('path', { d: 'M87.6191' })])]);
+      const label = new Element('span'); label.textContent = text;
+      const chip = new Element('div', {}, [blob, label]); chip.textContent = text; return chip;
+    });
+    for (const el of [header, ...chips]) { el.parentElement = fixture.body; fixture.body.children.push(el); }
+    fixture.list.scrollHeight = fixture.list.clientHeight;
+    fixture.buttons.forEach(button => { button.querySelector('svg path').attrs.d = 'M25.1941 14.1793'; });
+  }
   const cfg = { pacingSchemaVersion: 4, intervalMs: options.interval ?? 60, scrollIntervalMs: 60, autoFilters: false, dailyCap: options.cap ?? 4 };
   const context = vm.createContext({ console: { log() {}, warn() {} }, document: fixture.doc,
     innerWidth: 1000, innerHeight: 800, location: { href: 'https://pure.app/app/ru/feed', pathname: '/app/ru/feed' },
@@ -233,7 +266,7 @@ function content(options = {}) {
     if (msg.cmd === 'trustedClick') {
       const guard = context.__PURE.clickPoint(msg.expected, context.__PURE.SEL);
       if (!guard.ok) { cb({ ok: false, blocked: true, error: guard.reason }); return; }
-      clicks.push({ at: time.performance.now(), id: msg.expected.cardId });
+      clicks.push({ at: time.performance.now(), id: msg.expected.cardId || msg.expected.unblockCardId });
       const attemptId = armedId;
       const request = () => { if (!options.noRequest) emit({ cmd: 'network.likeResult', runToken: msg.runToken, attemptId, phase: 'request_pending' }); };
       if (options.requestMs) time.setTimeout(request, options.requestMs); else request();
@@ -250,6 +283,25 @@ function content(options = {}) {
   });
   return { ...fixture, time, clicks, wheels, saved, message, emit, notify: () => observers.forEach(o => o.cb([])), reads: () => reads };
 }
+
+test('unblock guard only targets a lock within an open blocklist', () => {
+  const fixture = dom(1);
+  const label = new Element('span'); label.textContent = 'Блоклист';
+  const header = new Element('div', {}, [new Element('button', {}, [new Element('svg', {}, [new Element('path', { d: 'M22.1861 8.8656' })])]), new Element('div', {}, [label])]);
+  header.parentElement = fixture.body; fixture.body.children.push(header);
+  fixture.buttons[0].querySelector('svg path').attrs.d = 'M25.1941 14.1793 rest';
+  const context = vm.createContext({ document: fixture.doc, innerWidth: 1000, innerHeight: 800 });
+  vm.runInContext(source('selectors.js'), context);
+  const { clickPoint, SEL } = context.__PURE;
+  assert.equal(clickPoint({ unblockCardId: 'card0' }, SEL).ok, true);
+  fixture.cover(true);
+  assert.equal(clickPoint({ unblockCardId: 'card0' }, SEL).reason, 'covered');
+  fixture.cover(false); label.textContent = 'Лента';
+  assert.equal(clickPoint({ unblockCardId: 'card0' }, SEL).reason, 'blocklist-closed');
+  label.textContent = 'Блоклист';
+  fixture.buttons[0].querySelector('svg path').attrs.d = 'other icon';
+  assert.equal(clickPoint({ unblockCardId: 'card0' }, SEL).reason, 'element-gone');
+});
 
 test('shared DOM guard rejects banner, non-card buttons and multi-card ancestors', () => {
   const fixture = dom(2);
@@ -316,6 +368,123 @@ test('HTTP 429 pauses actual content and prevents subsequent likes', async () =>
   assert.equal((await c.message({ cmd: 'getStatus' })).paused, true);
 });
 
+test('blocklist navigation follows menu, profile and view controls', async () => {
+  const block = source('content.js');
+  const fn = block.slice(block.indexOf('  async function openBlocklist('), block.indexOf('  function clearTargets()'));
+  let stage = 'feed', viewAttempts = 0;
+  const menu = { querySelectorAll: () => [{ getAttribute: () => 'M30.5312 10H1.46875' }] };
+  const profile = { textContent: 'ПРОФИЛЬ' };
+  const view = {};
+  const label = { textContent: 'Блоклист', parentElement: { tagName: 'P', parentElement: { querySelector: () => view } } };
+  const context = vm.createContext({
+    SEL: { menuPathPrefix: 'M30.5312 10H1.46875', feedListSelector: '#recommendations-list' },
+    document: { querySelectorAll: selector => selector === 'a' ? (stage === 'menu' ? [profile] : []) : selector === 'button' ? [menu] : selector === 'span' && stage === 'profile' ? [label] : [], querySelector: () => ({}) },
+    onBlocklist: () => stage === 'blocklist', hasVisibleRect: () => true, engineAlive: () => true,
+    clickTrusted: async el => { if (el === menu) stage = 'menu'; else if (el === profile) stage = 'profile'; else if (el === view) { if (++viewAttempts === 1) return { ok: false, blocked: true, error: 'covered' }; stage = 'blocklist'; } return { ok: true }; },
+    waitForChange: async () => {}, sleep: async () => {}, Date
+  });
+  vm.runInContext(fn, context);
+  assert.equal(await context.openBlocklist(1), true);
+  assert.equal(stage, 'blocklist');
+  assert.equal(viewAttempts, 2);
+});
+
+test('multiple category selection respects the marked Pure options', async () => {
+  const block = source('content.js');
+  const fn = block.slice(block.indexOf('  async function setClearCategories('), block.indexOf('  async function runClear('));
+  const keys = ['casual', 'serious', 'virtual', 'everything'];
+  let selected = new Set(['casual', 'everything']);
+  const rows = keys.map(key => ({ key, textContent: key }));
+  const chip = { querySelectorAll: () => rows };
+  const clicked = [];
+  const context = vm.createContext({
+    clearLabels: Object.fromEntries(keys.map(key => [key, [key]])), findFilterChips: () => [null, chip],
+    clearChipCount: () => selected.size, getComputedStyle: row => ({ fontFamily: selected.has(row.key) ? 'Figgins Sans Bold' : 'Figgins Sans', fontWeight: '400' }),
+    hoverTrusted: async () => true, engineAlive: () => true, waitForChange: async () => {}, sleep: async () => {},
+    clickTrusted: async row => { clicked.push(row.key); if (selected.has(row.key)) selected.delete(row.key); else selected.add(row.key); return { ok: true }; }
+  });
+  vm.runInContext(fn, context);
+  assert.equal(await context.setClearCategories(['casual', 'everything'], 1), true);
+  assert.equal(clicked.length, 0);
+  assert.equal(await context.setClearCategories(['casual', 'virtual'], 1), true);
+  assert.deepEqual([...selected].sort(), ['casual', 'virtual']);
+  assert.equal(await context.setClearCategories(keys, 1), true);
+  assert.equal(selected.size, 0);
+  selected = new Set(['casual']); context.clearChipCount = () => 2;
+  assert.equal(await context.setClearCategories(['casual'], 1), false);
+});
+
+test('blocklist cleanup counts only confirmed unblocks and stops on failure', async () => {
+  const c = content({ blocklist: true, count: 2 });
+  await c.message({ cmd: 'clear.start', categories: ['casual', 'serious', 'virtual', 'everything'], runToken: 1 });
+  await c.time.tick(6000);
+  const status = await c.message({ cmd: 'getStatus' });
+  assert.deepEqual(c.clicks.map(click => click.id), ['card0', 'card1']);
+  assert.equal(status.clearCount, 2);
+  assert.equal(status.running, false);
+  assert.equal(status.total, 42);
+
+  const failed = content({ blocklist: true, count: 2, blocked: 429 });
+  await failed.message({ cmd: 'clear.start', categories: ['casual', 'serious', 'virtual', 'everything'], runToken: 1 });
+  await failed.time.tick(6000);
+  const stopped = await failed.message({ cmd: 'getStatus' });
+  assert.equal(failed.clicks.length, 1);
+  assert.equal(stopped.clearCount, 0);
+  assert.equal(stopped.running, false);
+  assert.ok(stopped.lastError);
+});
+
+test('unblock queue reports responses and cancels remaining entries on stop', async () => {
+  const c = content({ blocklist: true, count: 2, networkMs: 1000 });
+  await c.message({ cmd: 'clear.start', categories: ['casual', 'serious', 'virtual', 'everything'], runToken: 1 });
+  await c.time.tick(1501);
+  let status = await c.message({ cmd: 'getStatus' });
+  assert.deepEqual(Array.from(status.clearQueue, item => item.phase), ['pending', 'queued']);
+  assert.equal(status.clearCount, 0);
+  await c.time.tick(1000);
+  status = await c.message({ cmd: 'getStatus' });
+  assert.equal(status.clearQueue[0].phase, 'confirmed');
+  assert.equal(status.clearCount, 1);
+  await c.message({ cmd: 'stop' });
+  status = await c.message({ cmd: 'getStatus' });
+  assert.equal(status.clearQueue[1].phase, 'cancelled');
+  assert.equal(status.queue.length, 0);
+
+  const failed = content({ blocklist: true, count: 2, blocked: 429 });
+  await failed.message({ cmd: 'clear.start', categories: ['casual', 'serious', 'virtual', 'everything'], runToken: 1 });
+  await failed.time.tick(1501);
+  const stopped = await failed.message({ cmd: 'getStatus' });
+  assert.deepEqual(Array.from(stopped.clearQueue, item => item.phase), ['error', 'cancelled']);
+  assert.equal(stopped.clearCount, 0);
+});
+
+test('restarting blocklist cleanup keeps scroll position and skips confirmed profiles', async () => {
+  const options = { blocklist: true, count: 2, networkMs: 1000 };
+  const c = content(options);
+  const categories = ['casual', 'serious', 'virtual', 'everything'];
+  await c.message({ cmd: 'clear.start', categories, runToken: 1 });
+  await c.time.tick(2501);
+  await c.message({ cmd: 'stop' });
+  c.list.scrollTop = 123;
+  await c.message({ cmd: 'clear.start', categories, runToken: 2 });
+  await c.time.tick(1501);
+  assert.equal(c.list.scrollTop, 123);
+  assert.deepEqual(c.clicks.map(click => click.id), ['card0', 'card1']);
+  await c.message({ cmd: 'stop' });
+
+  const failedOptions = { blocklist: true, count: 2, blocked: 429 };
+  const failed = content(failedOptions);
+  await failed.message({ cmd: 'clear.start', categories, runToken: 1 });
+  await failed.time.tick(1501);
+  failed.list.scrollTop = 123;
+  failedOptions.blocked = false;
+  await failed.message({ cmd: 'clear.start', categories, runToken: 2 });
+  await failed.time.tick(1501);
+  assert.equal(failed.list.scrollTop, 123);
+  assert.deepEqual(failed.clicks.map(click => click.id), ['card0', 'card0']);
+  await failed.message({ cmd: 'stop' });
+});
+
 test('stop snapshot keeps real completed counters for the next popup', async () => {
   const w = worker(); await w.message({ cmd: 'run.start' });
   const stopped = await w.message({ cmd: 'run.stop' });
@@ -350,7 +519,9 @@ test('queue reports each like and expires finished rows without persistent profi
   assert.equal((await c.message({ cmd: 'getStatus' })).queue[0].phase, 'pending');
   await c.time.tick(1000);
   assert.equal((await c.message({ cmd: 'getStatus' })).queue[0].phase, 'confirmed');
-  await c.time.tick(1800);
+  await c.time.tick(4000);
+  assert.equal((await c.message({ cmd: 'getStatus' })).queue.length, 1);
+  await c.time.tick(1000);
   assert.equal((await c.message({ cmd: 'getStatus' })).queue.length, 0);
   assert.equal('queue' in c.saved, false);
 });
@@ -386,6 +557,13 @@ test('config save reports storage errors rather than announcing success', async 
   w.chrome.storage.local.set = (_, cb) => { w.chrome.runtime.lastError = { message: 'quota exceeded' }; cb(); w.chrome.runtime.lastError = null; };
   const response = await w.message({ cmd: 'config.save', cfg: { pacingSchemaVersion: 4, intervalMs: 60 } });
   assert.equal(response.ok, false); assert.equal(response.error, 'quota exceeded');
+});
+
+test('extension version matches package and popup version', () => {
+  const manifest = JSON.parse(readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'));
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.equal(manifest.version, pkg.version);
+  assert.ok(source('popup.html').includes('v' + manifest.version));
 });
 
 test('toolbar keeps the built-in popup and its icons are local symbols', () => {
@@ -610,4 +788,46 @@ test('detach during a press reconnects and releases before any subsequent click'
   const types = w.commands.filter(c => c.method === 'Input.dispatchMouseEvent').map(c => c.type);
   assert.ok(types.indexOf('mouseReleased') < types.lastIndexOf('mousePressed'));
   await w.message({ cmd: 'run.stop' });
+});
+
+test('reload ignores idle polls, restores only the active likes run and accepts the fresh sequence', async () => {
+  const w = worker();
+  const first = await w.message({ cmd: 'run.start', cfg: {} });
+  const snapshots = [];
+  w.chrome.runtime.onConnect.fire({ name: 'pure-status', onDisconnect: event(), postMessage: msg => snapshots.push(msg.snapshot) });
+  const update = (token, seq, session) => w.message({ cmd: 'status.update', snapshot: {
+    runToken: token, seq, session, running: true, phase: 'searching', onFeed: true, runMode: 'likes', reservedIds: ['pending-card']
+  } }, true);
+  await update(first.runId, 120, 21);
+  const send = w.chrome.tabs.sendMessage;
+  w.chrome.tabs.sendMessage = (id, msg, cb) => msg.cmd === 'getStatus'
+    ? cb({ runToken: 0, seq: 1, running: false, onFeed: true }) : send(id, msg, cb);
+  assert.equal((await w.message({ cmd: 'run.status' })).session, 21);
+  await w.message({ cmd: 'feed.reloaded' }, true);
+  const restart = w.tabMessages.at(-1);
+  assert.equal(restart.cmd, 'start');
+  assert.equal(restart.restore.session, 21);
+  assert.equal(restart.restore.reservedIds[0], 'pending-card');
+  assert.ok(restart.runToken > first.runId);
+  await update(restart.runToken, 2, 22);
+  await update(first.runId, 121, 99);
+  assert.equal(snapshots.at(-1).session, 22);
+  await w.message({ cmd: 'run.stop' });
+  await w.message({ cmd: 'feed.reloaded' }, true);
+  assert.equal(w.tabMessages.filter(m => m.cmd === 'start').length, 2);
+});
+
+test('description without an intent survives changing classes and nested markup', () => {
+  const context = vm.createContext({ document: {} });
+  vm.runInContext(source('selectors.js'), context);
+  for (const tag of ['div','p','span']) {
+    const body = new Element(tag);
+    body.childNodes = [{ nodeType: 3, textContent: 'Кофе и прогулка' }];
+    const box = new Element('div', { class: tag === 'span' ? 'sc-jvIDnw' : 'sc-new' }, [body]);
+    const metadata = new Element('div');
+    metadata.childNodes = [{ nodeType: 3, textContent: '21 км, онлайн' }];
+    const summary = context.__PURE.profileSummary(new Element('div', {}, [box, metadata]));
+    assert.equal(summary.description, 'Кофе и прогулка');
+    assert.equal(summary.icon, '');
+  }
 });

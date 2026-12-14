@@ -1,5 +1,23 @@
 # Changelog
 
+## 4.2.0 — 2026-12-14
+
+- Restore the active likes session and dashboard after a feed reload.
+- Show more recent likes for longer and read profile text without an intent.
+- Refresh the interactive landing page and switch views immediately.
+
+## 4.1.2 — 2026-11-18
+
+- Expand the blocklist view to show the queue and continue from the current position after a restart.
+
+## 4.1.1 — 2026-11-18
+
+- Fix blocklist navigation and selected category verification; show a separate unblock queue and prevent compact-view overlap.
+
+## 4.1.0 — 2026-11-18
+
+- Add blocklist clearing with category selection, automatic navigation and confirmed responses.
+
 ## 4.0.0 — 2026-10-16
 
 - Reconnect unexpected debugger disconnects without restarting the session; cancel recovery on Stop.

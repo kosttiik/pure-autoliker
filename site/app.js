@@ -4,7 +4,7 @@
     hero_title: 'Auto-likes<br>for Pure',
     hero_copy: 'A browser extension that likes profiles in the pure.app feed at your chosen interval. The queue shows which likes Pure has confirmed.',
     hero_note: 'Open source.<br>Your browser.<br>Your settings.',
-    download: 'Download source', install_link: 'How to install',
+    download: 'Download extension', install_link: 'How to install',
     full_alt: 'Pure Auto-Liker: intervals, location, counters and the like queue, all visible without scrolling',
     compact_alt: 'Compact Pure Auto-Liker window with session counters and the like queue',
     screen_caption: 'Interactive demo. Change the settings and start a sample queue.',
@@ -19,7 +19,7 @@
     compact_copy: 'Adjust your settings in the full window. Switch to compact view to see profiles behind it. The queue and controls stay within reach.',
     storage_copy: 'Confirmed history is kept for up to 24 hours. Expired and invalid records are removed automatically.',
     install_title: 'Install the<br>extension',
-    step1_title: 'Download and unpack', step1_text: 'Download the source from GitHub. Unpack the archive into a permanent folder on your computer.',
+    step1_title: 'Download and unpack', step1_text: 'Download the extension ZIP. Unpack the archive into a permanent folder on your computer.',
     step2_title: 'Add it to your browser', step2_text: 'Open your browser’s extensions page. Enable Developer mode, select “Load unpacked” and choose the folder containing manifest.json.',
     step3_title: 'Open Pure and start', step3_text: 'Open the pure.app feed. Choose your intervals and press Start. You can first check the buttons without sending likes.',
     faq_title: 'Before you start', faq_debug_q: 'Why the debugging banner?',
@@ -42,7 +42,7 @@
     const frame = wrapper.querySelector('iframe');
     const mobileHero = wrapper.closest('.hero-screen') && matchMedia('(max-width: 600px)').matches;
     const baseWidth = mobileHero ? 380 : Number(wrapper.dataset.width);
-    const baseHeight = mobileHero ? 440 : Number(wrapper.dataset.height);
+    const baseHeight = mobileHero ? 504 : Number(wrapper.dataset.height);
     const scale = Math.min(1, wrapper.clientWidth / baseWidth, wrapper.clientHeight / baseHeight,
       wrapper.clientWidth / frame.width, wrapper.clientHeight / frame.height);
     const x = (wrapper.clientWidth - frame.width * scale) / 2;
@@ -54,22 +54,35 @@
   window.addEventListener('message', event => {
     if (event.origin !== location.origin || event.data?.type !== 'pure-demo-size') return;
     const wrapper = demos.find(item => item.querySelector('iframe').contentWindow === event.source);
-    if (!wrapper || ![380, 800].includes(event.data.width)) return;
+    if (!wrapper || ![380, 800].includes(event.data.width) || ![504, 600].includes(event.data.height)) return;
     const frame = wrapper.querySelector('iframe');
     const animate = frame.dataset.ready && event.data.animate === true && !matchMedia('(prefers-reduced-motion: reduce)').matches;
-    clearTimeout(frame.motionTimer);
-    frame.style.transition = animate ? 'transform 150ms var(--ease-in-out)' : 'none';
-    frame.width = event.data.width; frame.height = event.data.width === 380 ? 440 : 600;
+    const before = animate ? frame.getBoundingClientRect() : null;
+    frame.motion?.cancel();
+    frame.width = event.data.width; frame.height = event.data.height;
     frame.dataset.ready = 'true';
     resizeDemo(wrapper);
-    if (animate) frame.motionTimer = setTimeout(() => { frame.style.transition = 'none'; }, 150);
+    wrapper.dataset.view = event.data.width === 380 ? 'compact' : 'full';
+    if (!before || !before.width) return;
+    const after = frame.getBoundingClientRect();
+    if (!after.width) return;
+    const dx = before.left + before.width / 2 - after.left - after.width / 2;
+    const dy = before.top + before.height / 2 - after.top - after.height / 2;
+    const scale = Math.max(.82, Math.min(1.16, before.height / after.height));
+    const offset = (1 - scale) / 2;
+    const start = `translate(${dx + after.width * offset}px, ${dy + after.height * offset}px) ${frame.style.transform} scale(${scale})`;
+    frame.motion = frame.animate([
+      { transform: start, opacity: .78 }, { transform: frame.style.transform, opacity: 1 }
+    ], { duration: 310, easing: 'cubic-bezier(.2,.8,.2,1)' });
   });
   let motion;
   function animate() {
     if (!window.gsap || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     gsap.registerPlugin(ScrollTrigger);
     motion = gsap.context(() => {
-      gsap.from('.hero h1', { y: 8, duration: .5, ease: 'expo.out' });
+      gsap.from('.hero-copy > *', { y: 22, opacity: 0, stagger: .065, duration: .65, ease: 'power3.out' });
+      gsap.from('.feature', { y: 30, opacity: 0, stagger: .09, duration: .6, ease: 'power3.out',
+        scrollTrigger: { trigger: '.bento', start: 'top 88%', once: true } });
       gsap.fromTo('.hero-screen', { scale: .97 }, { scale: 1, duration: .6, ease: 'power2.out' });
       document.querySelectorAll('.reveal-text').forEach(paragraph => {
         const words = paragraph.textContent.split(' ');

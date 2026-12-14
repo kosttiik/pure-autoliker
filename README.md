@@ -1,4 +1,4 @@
-# Pure Auto-Liker 4.0.0
+# Pure Auto-Liker 4.2.0
 
 A Chromium extension that likes profiles in the [pure.app](https://pure.app) feed at a fixed interval. The interface follows the browser language: Russian or English.
 
@@ -15,13 +15,14 @@ After updating the files, reload the extension on its extensions page and refres
 
 ## Controls
 
-The full window is 800×600; compact view is 380×440 and leaves more of the feed visible. Both keep Start/Stop and the like queue available without scrolling.
+The full window is 800×600; compact view is 380×504 and leaves more of the feed visible. Both keep Start/Stop and the like queue available without scrolling.
 
 - Set **Like interval, ms** and **Scroll interval, ms** with a slider, exact number or quick value. `0` adds no pause.
 - Location can follow the site, use a distance or city, or search for another city.
 - **Daily cap** reserves capacity for pending and uncertain likes as well as confirmed likes, so slow responses cannot cause overshoot; `0` disables it.
 - **Check without clicks** highlights detected hearts without sending likes.
-- The queue shows the author’s description and dating-intent emoji, with separate sending/confirmation/error icons. Completed rows disappear after 1.8 seconds. Profile descriptions are never written to persistent storage.
+- **Clear blocklist** opens Pure’s blocklist automatically from the feed. Choose one or more dating-intent categories, confirm, and use Stop whenever needed. All four selected removes the intent filter; other Pure filters remain active. The unblock queue shows request states; the counter includes only confirmed responses, and a failed or unconfirmed request stops the run. Restarting while the blocklist stays open continues from the current position and skips confirmed profiles. Refresh the blocklist afterward to verify it is empty.
+- The queue shows the author’s description and dating-intent emoji, with separate sending/confirmation/error icons. Completed rows disappear after 5 seconds (up to 12 completed likes). Profile descriptions are never written to persistent storage.
 
 Intervals measure time between action starts using a monotonic clock. Target checks count towards the interval. Browser scheduling, page loading, overlapping banners and a full request queue can make the actual interval longer. Missed intervals never produce a catch-up burst. Diagnostics include debugger attachment time and observed action intervals.
 

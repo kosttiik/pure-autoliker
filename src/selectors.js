@@ -65,6 +65,9 @@
     // Containers the site renders popups/portals into.
     portalRoots: ['#popup-root', '#portal-root'],
 
+    unblockPathPrefix: 'M25.1941 14.1793',
+    menuPathPrefix: 'M30.5312 10H1.46875',
+    blocklistClosePathPrefix: 'M22.1861 8.8656',
     likeApiFragment: '/reactions/sent/likes'
   };
   globalThis.__PURE.cardInfo = function (btn, sel) {
@@ -104,8 +107,24 @@
       }
     }
     // Pure's text description is direct text; distance and account badges are child spans.
-    const element = root.querySelector(globalThis.__PURE.SEL.descriptionSelector);
-    const description = element ? meaningful(element) : '';
+    const metadata = /^(?:[0-9.,]+\s*(?:км|м|km|mi|m)(?:\s|,|$).*|онлайн|online|пьюр гуру.*|pure guru.*|[0-9]+)$/iu;
+    const valid = text => /[\p{L}\p{Extended_Pictographic}]/u.test(text) &&
+      !metadata.test(text) && !intents.some(item => item.labels.includes(text.toLowerCase()));
+    for (const element of root.querySelectorAll(globalThis.__PURE.SEL.descriptionSelector)) {
+      const text = ownText(element);
+      if (valid(text)) return { description: text, icon };
+      for (const child of element.querySelectorAll('p,span')) {
+        const nested = ownText(child);
+        if (valid(nested)) return { description: nested, icon };
+      }
+    }
+    // Intent-free cards can use a different styled-components class.
+    let description = '';
+    for (const element of root.querySelectorAll('p,div')) {
+      if (element.closest?.('button,a,[role="button"],[aria-hidden="true"]')) continue;
+      const text = meaningful(element);
+      if (valid(text) && text.length > description.length) description = text;
+    }
     return { description, icon };
   };
 
@@ -128,16 +147,18 @@
   // Self-contained: the worker also evaluates this guard in the page's world.
   globalThis.__PURE.clickPoint = function (expected, sel) {
     let element;
-    if (expected.cardId) {
+    if (expected.cardId || expected.unblockCardId) {
       const list = document.querySelector(sel.feedListSelector);
       if (!list) return { ok: false, reason: 'feed-hidden' };
       const marker = Array.from(list.querySelectorAll('[id^="' + sel.announcementIdPrefix + '"]'))
-        .find(el => el.id.slice(sel.announcementIdPrefix.length).replace(/-+$/, '') === expected.cardId);
+        .find(el => el.id.slice(sel.announcementIdPrefix.length).replace(/-+$/, '') === (expected.cardId || expected.unblockCardId));
       if (!marker) return { ok: false, reason: 'card-gone' };
       for (let root = marker.parentElement; root && root !== list; root = root.parentElement) {
         if (root.querySelectorAll('[id^="' + sel.announcementIdPrefix + '"]').length !== 1) break;
+        if (expected.unblockCardId && !Array.from(document.querySelectorAll('span')).some(span => /^(Блоклист|Blocklist|Block list)$/i.test((span.textContent || '').trim()) && span.parentElement?.parentElement?.querySelector('button svg path[d^="' + sel.blocklistClosePathPrefix + '"]'))) return { ok: false, reason: 'blocklist-closed' };
         element = Array.from(root.querySelectorAll('button')).find(button => {
           const paths = Array.from(button.querySelectorAll('svg path')).map(p => (p.getAttribute('d') || '').trim());
+          if (expected.unblockCardId) return paths.some(d => d.startsWith(sel.unblockPathPrefix));
           return paths.some(d => sel.likeHeartPathPrefixes.some(prefix => d.startsWith(prefix))) &&
             !paths.some(d => sel.likedHeartPathPrefixes.concat(sel.nonLikePathPrefixes).some(prefix => d.startsWith(prefix)));
         });

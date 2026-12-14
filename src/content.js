@@ -24,6 +24,7 @@
 
   const state = new Proxy({
     running: false,
+    runMode: 'likes', clearCount: 0,
     paused: false,
     runToken: 0,
     diagnostics: { attachMs: 0, actualIntervalMs: null, actualScrollIntervalMs: null, waitReason: null },
@@ -39,7 +40,7 @@
     handledIds: new Set(),    // terminal outcomes in this run; blocks a stale SVG from being clicked twice
     lastEvent: null,
     dryRunSeen: new Set(),
-    queue: new Map(),
+    queue: new Map(), clearQueue: new Map(), clearAttempt: null, clearHandledIds: new Set(),
     cfg: Object.assign({}, DEFAULTS),
     counters: { session: 0, today: 0, total: 0, day: todayStr() },
     startedAt: null,
@@ -170,21 +171,21 @@
     persistLikedSoon();
   }
 
-  function updateQueue(target, phase) {
+  function updateQueue(target, phase, queue = state.queue) {
     const id = typeof target === 'string' ? target : target.id;
-    const previous = state.queue.get(id);
+    const previous = queue.get(id);
     const summary = typeof target === 'object' ? PURE.profileSummary(target.root) : null;
     const terminal = ['confirmed', 'already', 'error', 'cancelled'].includes(phase);
-    state.queue.set(id, {
-      id, label: previous?.label || (summary?.description ? [summary.icon, summary.description].filter(Boolean).join(' ').slice(0, 512) : I18N.t('queue_no_description')),
+    queue.set(id, {
+      id, label: (summary?.description ? [summary.icon, summary.description].filter(Boolean).join(' ').slice(0, 512) : previous?.label || I18N.t('queue_no_description')),
       phase, updatedAt: Date.now(), terminal
     });
-    const completed = [...state.queue.values()].filter(item => item.terminal);
-    for (const item of completed.slice(0, -4)) state.queue.delete(item.id);
+    const completed = [...queue.values()].filter(item => item.terminal);
+    for (const item of completed.slice(0, queue === state.queue ? -12 : -4)) queue.delete(item.id);
     queueStatusPublish();
     if (terminal) {
-      const entry = state.queue.get(id);
-      setTimeout(() => { if (state.queue.get(id) === entry) { state.queue.delete(id); queueStatusPublish(); } }, 1800);
+      const entry = queue.get(id);
+      setTimeout(() => { if (queue.get(id) === entry) { queue.delete(id); queueStatusPublish(); } }, queue === state.queue ? 5000 : 1800);
     }
   }
 
@@ -247,6 +248,15 @@
         });
       });
     } finally { if (elementKey) element.removeAttribute('data-pure-input'); }
+  }
+
+  async function hoverTrusted(element, myGen) {
+    if (!engineAlive(myGen) || !element) return false;
+    const elementKey = 'h-' + myGen + '-' + Math.random().toString(36).slice(2);
+    element.setAttribute('data-pure-input', elementKey);
+    try {
+      return await new Promise(resolve => chrome.runtime.sendMessage({ cmd: 'trustedHover', runToken: state.runToken, expected: { elementKey } }, response => { if (!response?.ok) console.warn(LOG, 'hover response', response?.error || chrome.runtime.lastError?.message || 'no response'); resolve(!!response?.ok); }));
+    } finally { element.removeAttribute('data-pure-input'); }
   }
 
   function detachDebugger() {
@@ -863,16 +873,16 @@
   }
 
   const attemptWaiters = new Map();
-  function armAttempt(attemptId, cardId) {
+  function armAttempt(attemptId, cardId, kind = 'like') {
     let resolveReady;
     const ready = new Promise((resolve) => { resolveReady = resolve; });
     let resolveRequest;
     const request = new Promise((resolve) => { resolveRequest = resolve; });
     const result = new Promise((resolve) => {
-      const waiter = { resolve, resolveRequest, requestSeen: false, noRequestTimer: null, timer: null };
+      const waiter = { resolve, resolveRequest, kind, requestSeen: false, noRequestTimer: null, timer: null };
       attemptWaiters.set(attemptId, waiter);
       try {
-        chrome.runtime.sendMessage({ runToken: state.runToken, cmd: 'attempt.arm', attemptId, cardId }, (resp) => {
+        chrome.runtime.sendMessage({ runToken: state.runToken, cmd: 'attempt.arm', attemptId, cardId, kind }, (resp) => {
           const error = chrome.runtime.lastError;
           const ok = !error && !!(resp && resp.ok !== false);
           if (ok && attemptWaiters.has(attemptId)) {
@@ -880,7 +890,7 @@
               attemptWaiters.delete(attemptId);
               waiter.resolveRequest({ phase: 'timeout', status: 0 });
               resolve({ phase: 'timeout', status: 0 });
-            }, 300000);
+            }, kind === 'unblock' ? 20000 : 300000);
             waiter.noRequestTimer = setTimeout(() => {
               if (!waiter.requestSeen && attemptWaiters.has(attemptId)) {
                 clearTimeout(waiter.timer);
@@ -923,7 +933,7 @@
       waiter.requestSeen = true;
       clearTimeout(waiter.noRequestTimer);
       clearTimeout(waiter.timer);
-      waiter.timer = setTimeout(() => finishAttempt({ attemptId: message.attemptId, phase: 'timeout', status: 0 }), 300000);
+      waiter.timer = setTimeout(() => finishAttempt({ attemptId: message.attemptId, phase: 'timeout', status: 0 }), waiter.kind === 'unblock' ? 20000 : 300000);
       waiter.resolveRequest(message);
       return;
     }
@@ -1010,6 +1020,7 @@
       if (msg.runToken !== state.runToken || !state.running) return;
       state.lastLike = Object.assign({ ts: Date.now() }, msg);
       if (msg.phase === 'request_pending') {
+        if (state.runMode === 'clear' && state.clearAttempt?.attemptId === msg.attemptId) updateQueue(state.clearAttempt.id, 'pending', state.clearQueue);
         state.phase = 'request_pending';
         state.statusText = I18N.t('status_confirming');
         state.lastEvent = I18N.t('event_request_pending');
@@ -1280,6 +1291,7 @@
     cancelAllAttempts();
     const myGen = ++state.gen;
     state.running = true;
+    state.runMode = 'likes';
     state.paused = false;
     state.phase = 'starting';
     state.lastError = null;
@@ -1349,6 +1361,167 @@
     }
   }
 
+  const clearLabels = {
+    casual: ['Без обязательств', 'No strings attached'],
+    serious: ['Всё серьёзно', 'Something serious'],
+    virtual: ['Вирт', 'Virtual'],
+    everything: ['Всё, везде и сразу', 'Everything, everywhere all at once']
+  };
+  function onBlocklist() {
+    return Array.from(document.querySelectorAll('span')).some(span => /^(Блоклист|Blocklist|Block list)$/i.test((span.textContent || '').trim()) &&
+      span.parentElement?.parentElement?.querySelector('button svg path[d^="' + SEL.blocklistClosePathPrefix + '"]'));
+  }
+  async function openBlocklist(myGen) {
+    if (onBlocklist()) return true;
+    const findProfile = () => Array.from(document.querySelectorAll('a')).find(el => /^(ПРОФИЛЬ|PROFILE)$/i.test((el.textContent || '').trim()) && hasVisibleRect(el));
+    const findView = () => {
+      const label = Array.from(document.querySelectorAll('span')).find(el => /^(Блоклист|Blocklist|Block list)$/i.test((el.textContent || '').trim()) && el.parentElement?.tagName === 'P' && hasVisibleRect(el));
+      return label?.parentElement?.parentElement?.querySelector('button');
+    };
+    const waitFor = async (find, timeout = 6000) => {
+      const deadline = Date.now() + timeout;
+      while (engineAlive(myGen) && Date.now() < deadline) {
+        const element = find();
+        if (element) return element;
+        await waitForChange(250);
+      }
+      return null;
+    };
+    const clickWhenReady = async find => {
+      for (let i = 0; i < 30 && engineAlive(myGen); i++) {
+        const element = find();
+        if (!element) { await sleep(200); continue; }
+        const result = await clickTrusted(element, myGen);
+        if (result.ok) return true;
+        if (!result.blocked || !['covered', 'element-gone', 'offscreen'].includes(result.error)) return false;
+        await sleep(200);
+      }
+      return false;
+    };
+    let button = findView();
+    if (!button) {
+      let profile = findProfile();
+      if (!profile) {
+        const menu = Array.from(document.querySelectorAll('button')).find(btn => Array.from(btn.querySelectorAll('svg path')).some(path => (path.getAttribute('d') || '').startsWith(SEL.menuPathPrefix)) && hasVisibleRect(btn));
+        if (!menu || !(await clickTrusted(menu, myGen)).ok) return false;
+        profile = await waitFor(findProfile);
+      }
+      if (!profile || !(await clickWhenReady(findProfile))) return false;
+      button = await waitFor(findView);
+    }
+    if (!button || !(await clickWhenReady(findView))) return false;
+    return !!(await waitFor(() => onBlocklist() && document.querySelector(SEL.feedListSelector), 10000));
+  }
+  function clearTargets() {
+    const list = document.querySelector(SEL.feedListSelector);
+    if (!list) return [];
+    return Array.from(list.querySelectorAll('button')).filter(btn => isInViewport(btn) &&
+      Array.from(btn.querySelectorAll('svg path')).some(path => (path.getAttribute('d') || '').startsWith(SEL.unblockPathPrefix)))
+      .map(btn => ({ btn, info: cardInfo(btn) })).filter(item => item.info && !state.clearHandledIds.has(item.info.id));
+  }
+  function clearChipCount(chip) {
+    const spans = Array.from(chip.querySelectorAll('span')).filter(span => !span.closest('[coords]') && !span.children.length);
+    const count = spans.map(span => (span.textContent || '').trim()).find(text => /^[2-4]$/.test(text));
+    if (count) return Number(count);
+    return Array.from(chip.querySelectorAll('img')).some(img => !img.closest('[coords]')) ? 1 : 0;
+  }
+  async function setClearCategories(categories, myGen) {
+    const desired = categories.length === 4 ? [] : categories;
+    for (let attempt = 0; attempt < 6 && engineAlive(myGen); attempt++) {
+      const chip = findFilterChips()[1];
+      if (!chip) return false;
+      const count = clearChipCount(chip);
+      if (!count && !desired.length) return true;
+      let rows = Array.from(chip.querySelectorAll('[coords] > div'));
+      if (rows.length !== 4) {
+        let hovered = false;
+        for (let i = 0; i < 12 && engineAlive(myGen) && !hovered; i++) {
+          hovered = await hoverTrusted(chip, myGen);
+          if (!hovered) await sleep(500);
+        }
+        if (!hovered) return false;
+        await waitForChange(250);
+        rows = Array.from(chip.querySelectorAll('[coords] > div'));
+      }
+      if (rows.length !== 4) return false;
+      const options = rows.map(row => {
+        const key = Object.keys(clearLabels).find(name => clearLabels[name].includes((row.textContent || '').trim()));
+        const style = getComputedStyle(row);
+        return { key, row, selected: /bold/i.test(style.fontFamily) || Number(style.fontWeight) >= 600 };
+      });
+      if (new Set(options.map(option => option.key)).size !== 4 || options.some(option => !option.key) || options.filter(option => option.selected).length !== count) return false;
+      const change = options.find(option => option.selected !== desired.includes(option.key));
+      if (!change) return true;
+      if (!(await clickTrusted(change.row, myGen)).ok) return false;
+      await sleep(1200);
+    }
+    return false;
+  }
+  async function runClear(categories) {
+    cancelSleeps(); cancelAllAttempts();
+    const myGen = ++state.gen;
+    state.running = true; state.paused = false; state.runMode = 'clear'; state.clearCount = 0;
+    state.phase = 'starting'; state.statusText = I18N.t('clear_running'); state.lastError = null;
+    if (!onBlocklist()) state.clearHandledIds.clear();
+    state.clearQueue.clear(); state.clearAttempt = null; state.startedAt = Date.now();
+    try {
+      if (!(await openBlocklist(myGen))) throw new Error('clear_open_error');
+      {
+        if (!engineAlive(myGen) || !onBlocklist()) throw new Error('clear_closed');
+        if (!(await setClearCategories(categories, myGen))) throw new Error('clear_filter_error');
+        await sleep(1500);
+        let idle = 0;
+        while (engineAlive(myGen)) {
+          if (!onBlocklist()) throw new Error('clear_closed');
+          const targets = clearTargets();
+          for (const item of targets) if (!state.clearQueue.has(item.info.id)) updateQueue({ id: item.info.id, root: item.info.root }, 'queued', state.clearQueue);
+          const target = targets[0];
+          if (target) {
+            const id = target.info.id, attemptId = 'unblock-' + myGen + '-' + id;
+            state.clearAttempt = { id, attemptId };
+            updateQueue(id, 'sending', state.clearQueue);
+            const attempt = armAttempt(attemptId, id, 'unblock');
+            if (!(await attempt.ready)) { updateQueue(id, 'error', state.clearQueue); throw new Error('clear_request_error'); }
+            const clicked = await trustedClickAt(target.btn, { unblockCardId: id }, myGen);
+            if (!clicked.ok) { cancelAttempt(attemptId); updateQueue(id, 'error', state.clearQueue); throw new Error('clear_click_error'); }
+            const outcome = await attempt.result;
+            if (!engineAlive(myGen)) return;
+            state.clearAttempt = null;
+            if (outcome.phase !== 'confirmed') { updateQueue(id, 'error', state.clearQueue); throw new Error('clear_request_error'); }
+            updateQueue(id, 'confirmed', state.clearQueue);
+            state.clearHandledIds.add(id); state.clearCount++; state.lastEvent = I18N.t('clear_count', { count: state.clearCount });
+            queueStatusPublish(true); idle = 0;
+            await sleep(Math.max(600, state.cfg.intervalMs));
+            continue;
+          }
+          const sc = getScroller();
+          if (!sc || sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 4) {
+            await sleep(1500);
+            if (clearTargets().length) continue;
+            const current = getScroller();
+            if (!current || current.scrollTop + current.clientHeight >= current.scrollHeight - 4) {
+              const list = document.querySelector(SEL.feedListSelector);
+              if (list && Array.from(list.querySelectorAll('button')).some(btn => Array.from(btn.querySelectorAll('svg path')).some(path => (path.getAttribute('d') || '').startsWith(SEL.unblockPathPrefix)) && !state.clearHandledIds.has(cardInfo(btn)?.id))) throw new Error('clear_scroll_error');
+              break;
+            }
+          }
+          if (!(await advanceFeed(false, myGen))) {
+            if (++idle >= 3) throw new Error('clear_scroll_error');
+            await sleep(1000);
+          } else idle = 0;
+        }
+      }
+      if (engineAlive(myGen)) state.statusText = I18N.t('clear_done');
+    } catch (error) {
+      if (engineAlive(myGen)) { state.lastError = I18N.t(error.message); state.statusText = state.lastError; }
+    } finally {
+      if (state.gen === myGen) {
+        state.running = false; state.phase = 'stopped'; cancelAllAttempts(); clearWait();
+        queueStatusPublish(true); detachDebugger();
+      }
+    }
+  }
+
   function loadCfg() {
     return new Promise((resolve) => {
       chrome.storage.local.get(['cfg', 'counters', 'likedMapV3', 'likedMap', 'likedIds', 'storageSchemaVersion'], (data) => {
@@ -1379,6 +1552,7 @@
       runToken: state.runToken,
       diagnostics: { ...state.diagnostics },
       queue: [...state.queue.values()],
+      clearQueue: [...state.clearQueue.values()],
       seq: statusSeq,
       updatedAt: Date.now(),
       phaseStartedAt,
@@ -1386,6 +1560,8 @@
       lastEventAt,
       waitKind,
       running: state.running,
+      runMode: state.runMode, clearCount: state.clearCount,
+      onBlocklist: onBlocklist(),
       paused: state.paused,
       statusText: state.statusText,
       currentMode: state.currentMode,
@@ -1399,6 +1575,7 @@
       phase: state.phase,
       attempt: state.attempt ? { number: state.attempt.number } : null,
       pending: state.pending.size,
+      reservedIds: [...state.uncertainIds, ...Array.from(state.pending.values(), item => item.id)],
       lastEvent: state.lastEvent,
       onFeed: !!document.querySelector(SEL.feedListSelector)
     };
@@ -1426,19 +1603,41 @@
     }
     attemptWaiters.clear();
     state.pending.clear();
-    for (const entry of [...state.queue.values()]) if (!entry.terminal) updateQueue(entry.id, 'cancelled');
+    for (const queue of [state.queue, state.clearQueue]) for (const entry of [...queue.values()]) if (!entry.terminal) updateQueue(entry.id, 'cancelled', queue);
+    state.clearAttempt = null;
     state.attempt = null;
   }
 
   chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (!msg || !msg.cmd) return;
+    if (msg.cmd === 'clear.start') {
+      initialized.then(() => {
+        if (msg.runToken < state.runToken) { sendResponse(statusPayload()); return; }
+        state.runToken = msg.runToken;
+        state.diagnostics.attachMs = msg.attachMs;
+        state.cfg = PURE.normalizeConfig(msg.cfg);
+        runClear(msg.categories);
+        sendResponse(statusPayload());
+      });
+      return true;
+    }
     if (msg.cmd === 'start') {
       initialized.then(() => {
         if (msg.runToken < state.runToken) { sendResponse(statusPayload()); return; }
         state.runToken = msg.runToken;
         state.diagnostics.attachMs = msg.attachMs;
         if (msg.cfg) state.cfg = PURE.normalizeConfig(msg.cfg);
-        runEngine(); // always a fresh run; any older loop is invalidated via gen
+        if (msg.restore) {
+          state.counters.session = msg.restore.session;
+          state.startedAt = msg.restore.startedAt;
+          // The old document can no longer resolve its in-flight confirmations.
+          for (const id of msg.restore.reservedIds || []) {
+            state.handledIds.add(id);
+            state.uncertainIds.add(id);
+          }
+          for (const id of msg.restore.completedIds || []) state.handledIds.add(id);
+        }
+        runEngine(!!msg.restore);
         sendResponse(statusPayload());
       });
       return true;
@@ -1475,7 +1674,20 @@
   });
 
   const initialized = loadCfg();
-  initialized.then(() => publishStatus());
+  initialized.then(() => {
+    publishStatus();
+    if (performance.getEntriesByType?.('navigation')[0]?.type !== 'reload') return;
+    const ready = () => {
+      if (state.runToken || onBlocklist()) return true;
+      if (!document.querySelector(SEL.feedListSelector)) return false;
+      chrome.runtime.sendMessage({ cmd: 'feed.reloaded' }, () => void chrome.runtime.lastError);
+      return true;
+    };
+    if (ready()) return;
+    const observer = new MutationObserver(() => { if (ready()) observer.disconnect(); });
+    observer.observe(document.body, { childList: true, subtree: true });
+    setTimeout(() => observer.disconnect(), 30000);
+  });
   startToastObserver();
   console.log(LOG, 'content script loaded on', location.href);
 })();
